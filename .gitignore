@@ -1,0 +1,9 @@
+.env
+.env.*
+!.env.example
+*.log
+github_copilot/
+litellm/github_copilot
+state/
+__pycache__/
+.venv/

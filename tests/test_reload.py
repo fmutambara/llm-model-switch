@@ -1,0 +1,58 @@
+"""`reload` checks config.yaml, then restarts the proxy. systemctl is a stand-in, so no proxy is restarted."""
+import pytest
+
+
+@pytest.fixture
+def reload(home):
+    calls = home.path / "calls"
+    home.program("systemctl", f'''
+        [ "$2" = cat ] && exit "${{NO_SERVICE:-0}}"
+        [ "$2" = show ] && echo "${{CRASHES:-0}}" && exit
+        echo "$*" >>"{calls}"''')
+
+    def run(**env):
+        result = home.command("reload", **{"RELOAD_TIMEOUT": "0", **env})
+        result.restarted = calls.exists() and "--user restart litellm" in calls.read_text()
+        return result
+    return run
+
+
+def test_good_config_restarts(reload):
+    result = reload()
+    assert result.returncode == 0 and result.restarted and "ready" in result.output
+
+
+@pytest.mark.parametrize("config, message", [
+    ("model_list: [yaml", "cannot be read"),
+    ("", "missing or misplaced"),
+    ("model_list:\n  - model_name: a\n", "litellm_params"),
+    ("model_list:\n  - {model_name: a, litellm_params: {model: x/a}}\nrouter_settings: {fallbacks: [{a: [b]}]}\n", "b (in fallbacks)"),
+], ids=["broken YAML", "empty", "incomplete model", "unknown fallback"])
+def test_mistakes_are_refused(home, reload, config, message):
+    home.config.write_text(config)
+    result = reload()
+    assert result.returncode != 0 and not result.restarted
+    assert message in result.output and "Not restarted" in result.output
+
+
+def test_unknown_model_in_a_tier_is_refused(home, reload):
+    text = home.config.read_text()
+    assert "SIMPLE:    [" in text
+    home.config.write_text(text.replace("SIMPLE:    [", "SIMPLE:    [or/typo, "))
+    result = reload()
+    assert not result.restarted and "or/typo (in tier SIMPLE)" in result.output
+
+
+def test_no_systemd_service(reload):
+    result = reload(NO_SERVICE="1")
+    assert result.returncode != 0 and not result.restarted and "not a systemd service" in result.output
+
+
+def test_proxy_does_not_come_up(reload):
+    result = reload(CURL_EXIT="7")
+    assert result.returncode != 0 and "did not start" in result.output
+
+
+def test_crashing_proxy_is_reported_at_once(reload):
+    result = reload(CURL_EXIT="7", CRASHES="2", RELOAD_TIMEOUT="25")
+    assert result.returncode != 0 and "stops right after" in result.output

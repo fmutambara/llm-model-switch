@@ -1,0 +1,51 @@
+model_list:
+  - model_name: or/free
+    litellm_params: {model: openrouter/free, api_key: os.environ/OPENROUTER_API_KEY}
+  - model_name: or/nemotron-lightning-free
+    litellm_params: {model: "openrouter/nvidia/nemotron-3.5-lightning:free", api_key: os.environ/OPENROUTER_API_KEY}
+  - model_name: or/nemotron-ultra-free
+    litellm_params: {model: "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free", api_key: os.environ/OPENROUTER_API_KEY}
+  - model_name: or/nemotron-super-vl-free
+    litellm_params: {model: "openrouter/nvidia/nemotron-3.5-super-vl:free", api_key: os.environ/OPENROUTER_API_KEY}
+  - model_name: or/deepseek-flash
+    litellm_params: {model: "openrouter/~deepseek/deepseek-flash-latest", api_key: os.environ/OPENROUTER_API_KEY}
+  - model_name: or/ling-flash
+    litellm_params: {model: openrouter/inclusionai/ling-3.1-flash, api_key: os.environ/OPENROUTER_API_KEY}
+  - model_name: or/qwen3.6-35b
+    litellm_params: {model: openrouter/qwen/qwen3.6-35b-a3b, api_key: os.environ/OPENROUTER_API_KEY}
+  - model_name: or/qwen3.8-27b 
+    litellm_params: {model: openrouter/qwen/qwen3.8-27b, api_key: os.environ/OPENROUTER_API_KEY}
+  - model_name: or/inkling-small  
+    litellm_params: {model: openrouter/thinkingmachines/inkling-2-small, api_key: os.environ/OPENROUTER_API_KEY}
+  - model_name: or/luna           
+    litellm_params: {model: openrouter/openai/gpt-6-luna-20260922, api_key: os.environ/OPENROUTER_API_KEY}
+  - model_name: copilot/claude-haiku-5.5
+    litellm_params: {model: github_copilot/claude-haiku-5.5}
+  - model_name: auto
+    litellm_params:
+      model: auto_router/complexity_router
+      complexity_router_config:
+        classification_mode: user_turn
+        tiers:
+          SIMPLE:    [or/nemotron-lightning-free, or/nemotron-ultra-free, or/nemotron-super-vl-free]
+          MEDIUM:    [or/deepseek-flash, or/ling-flash, or/qwen3.6-35b]
+          COMPLEX:   [or/luna, or/inkling-small, or/qwen3.8-27b]
+          REASONING: [or/luna, copilot/claude-haiku-5.5]
+        default_model: or/luna
+        max_tokens_from_tier_model: clamp
+
+router_settings:
+  fallbacks:
+    - or/nemotron-lightning-free: [or/free, or/deepseek-flash]
+    - or/nemotron-ultra-free: [or/free, or/deepseek-flash]
+    - or/nemotron-super-vl-free: [or/free, or/deepseek-flash]
+    - or/free: [or/deepseek-flash]
+    - or/deepseek-flash: [or/luna]
+    - or/ling-flash: [or/luna]
+    - or/qwen3.6-35b: [or/luna]
+    - or/qwen3.8-27b: [or/luna]
+    - or/inkling-small: [or/luna]
+    - or/luna: [copilot/claude-haiku-5.5]
+
+general_settings:
+  master_key: os.environ/LITELLM_MASTER_KEY

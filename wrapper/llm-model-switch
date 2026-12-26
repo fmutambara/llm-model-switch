@@ -1,0 +1,554 @@
+#!/usr/bin/env python3
+"""Use Claude Code and GitHub Copilot with LiteLLM models.
+
+Start one Claude Code chat:
+  llm-model-switch                      pick a model from a menu
+  llm-model-switch <model> [options]    use this model; options go to Claude Code, e.g. -c
+
+Switch new chats to LiteLLM, or back to your normal login (default model: auto):
+  llm-model-switch on [model] | off                  everything below
+  llm-model-switch claude on [model] | off           Claude Code, in the terminal and VS Code
+  llm-model-switch claude cli on [model] | off       only the `claude` command
+  llm-model-switch claude vscode on [model] | off    only VS Code
+  llm-model-switch copilot on [model] | off          Copilot, in the terminal and VS Code
+  llm-model-switch copilot cli on [model] | off      only the `copilot` command
+  llm-model-switch copilot vscode on [model] | off   only VS Code: LiteLLM models in Copilot's model menu
+
+Proxy:
+  llm-model-switch tunnel on | off      use LITELLM_PUBLIC_URL, or http://localhost:4000
+  llm-model-switch reload               check config.yaml and restart the proxy
+  llm-model-switch status               show what is on
+
+Chat size:
+  llm-model-switch compact 120000       summarize new chats at this many tokens (71000 to 171000)
+"""
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+from switch_settings import (CONFIG, ENV_FILE, HOME, LOCAL, ROOT, STATE, address, compact_at, env_value, model_of,
+                             read_state, use_venv, write_state)
+
+PROGRAM = ROOT / "wrapper/llm-model-switch"
+BASHRC = HOME / ".bashrc"
+TARGETS = {"cli": "Claude CLI", "vscode": "Claude VS Code", "copilot": "Copilot CLI", "copilot-vscode": "Copilot VS Code"}
+
+
+class Problem(Exception):
+    """Something the user has to know about. Printed without a traceback."""
+
+
+# ---------------------------------------------------------------- models
+
+def load_yaml():
+    try:
+        import yaml
+        return yaml
+    except ImportError:
+        raise Problem(f"PyYAML not found. Run: cd {ROOT} && uv sync")
+
+
+def model_names():
+    """Every model_name in config.yaml, with auto first."""
+    yaml = load_yaml()
+    try:
+        names = {str(m["model_name"]) for m in yaml.safe_load(CONFIG.read_text())["model_list"]}
+    except (OSError, yaml.YAMLError, KeyError, TypeError) as e:
+        raise Problem(f"No models found in {CONFIG}: {e}")
+    return sorted(names, key=lambda n: (n != "auto", n))
+
+
+def need_model(name):
+    names = model_names()
+    if name not in names:
+        raise Problem("\n  ".join([f"Unknown model or command '{name}'. See llm-model-switch help. Models:", *names]))
+
+
+def check_config():
+    """Find mistakes in config.yaml before the proxy loads it. Returns the number of models."""
+    yaml = load_yaml()
+    try:
+        config = yaml.safe_load(CONFIG.read_text())
+        models = config["model_list"]
+        names = {m["model_name"] for m in models if m["litellm_params"]["model"]}
+        used = []
+        for m in models:
+            router = m["litellm_params"].get("complexity_router_config") or {}
+            for tier, value in (router.get("tiers") or {}).items():
+                used += [(f"tier {tier}", n) for n in (value if isinstance(value, list) else [value])]
+            if router.get("default_model"):
+                used.append(("default_model", router["default_model"]))
+        for rule in (config.get("router_settings") or {}).get("fallbacks") or []:
+            for name, backups in rule.items():
+                used += [("fallbacks", n) for n in [name, *backups]]
+    except (OSError, yaml.YAMLError) as e:
+        raise Problem(f"config.yaml cannot be read:\n{e}")
+    except (KeyError, TypeError, AttributeError) as e:
+        raise Problem(f"config.yaml: missing or misplaced setting ({type(e).__name__}: {e})")
+    unknown = [f"  {name} (in {where})" for where, name in used if name not in names and name != "*"]
+    if unknown:
+        raise Problem("config.yaml uses models that are not in model_list:\n" + "\n".join(unknown))
+    return len(names)
+
+
+# ---------------------------------------------------------------- claude and copilot commands
+
+MARK = "# added by llm-model-switch"
+SHELL_READY = os.environ.get("LLM_MODEL_SWITCH_SHELL") == "3"  # set by shell.sh
+NOT_READY = "NOT in this terminal yet. Run: source ~/.bashrc"
+
+
+def load_shell():
+    """Make .bashrc load shell.sh. Its functions check state/ on every start, so `off` can leave them there."""
+    line = f"[ -f ~/.config/litellm/wrapper/shell.sh ] && . ~/.config/litellm/wrapper/shell.sh  {MARK}"
+    text = dict(encoding="utf-8", errors="surrogateescape", newline="")
+    old = ""
+    if BASHRC.exists():
+        with open(BASHRC, **text) as f:
+            old = f.read()
+    lines = old.splitlines(keepends=True)
+    if line in (x.rstrip("\n") for x in lines):
+        return
+    kept = "".join(x for x in lines if not x.rstrip("\n").endswith(MARK))
+    if kept and not kept.endswith("\n"):
+        kept += "\n"
+    with open(BASHRC, "w", **text) as f:
+        f.write(f"{kept}{line}\n")
+
+
+# ---------------------------------------------------------------- Claude Code in VS Code (settings.json)
+
+KEY = '"claudeCode.claudeProcessWrapper"'
+STRING = r'"(?:[^"\\\n]|\\.)*"'
+COMMENT = r"//[^\n]*|/\*.*?\*/"
+
+
+def claude_vscode(action):
+    """on, off or status. Edits the text, because settings.json may contain comments. Status is on, off or a message."""
+    path = HOME / ".config/Code/User/settings.json"
+    if (HOME / ".vscode-server").is_dir():  # WSL or SSH
+        path = HOME / ".vscode-server/data/Machine/settings.json"
+    elif not (HOME / ".config/Code").is_dir():
+        raise Problem("VS Code not found")
+    text = ""
+    if path.exists():
+        with open(path, encoding="utf-8", newline="") as f:
+            text = f.read()
+
+    start = end = current = None
+    for m in re.finditer(f"{STRING}|{COMMENT}", text, re.S):
+        value = re.compile(rf"\s*:\s*({STRING})").match(text, m.end()) if m[0] == KEY else None
+        if value:
+            start, end, current = m.start(), value.end(), json.loads(value[1])
+            break
+
+    wrapper = str(PROGRAM)
+    if action == "status":
+        return "on" if current == wrapper else f"another wrapper: {current}" if current else "off"
+    if current == (wrapper if action == "on" else None):
+        return
+    if action == "off" and current != wrapper:
+        raise Problem(f"Not changed: VS Code uses another wrapper, {current}")
+
+    if action == "on":
+        entry = f"{KEY}: {json.dumps(wrapper)}"
+        if current:
+            print(f"Replacing {current}")
+            text = text[:start] + entry + text[end:]
+        else:
+            text = text if text.strip() else "{\n}\n"
+            brace = re.match(rf"\ufeff?(?:\s|{COMMENT})*\{{", text, re.S)
+            if not brace:
+                raise Problem(f"Not changed: cannot read {path}")
+            rest = text[brace.end():]
+            empty = re.match(rf"(?:\s|{COMMENT})*\}}", rest, re.S)
+            newline = "\r\n" if "\r\n" in text else "\n"
+            text = (text[:brace.end()] + newline + "    " + entry + ("" if empty else ",")
+                    + ("" if rest[:1] in "\r\n" else newline) + rest)
+    else:
+        head, tail = text[:start], text[end:]
+        comma = re.match(r"\s*,", tail)
+        head = re.sub(r"(?:\r?\n)?[ \t]*\Z", "", head, count=1)
+        text = head + tail[comma.end():] if comma else re.sub(r",\s*\Z", "", head) + tail
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "w", encoding="utf-8", newline="") as f:
+        f.write(text)
+    print("Reload the VS Code window to apply the change.")
+
+
+# ---------------------------------------------------------------- Copilot in VS Code (chatLanguageModels.json)
+
+SETUP = """\
+  Do this once in VS Code, so that it can store your key:
+    1. In Copilot Chat's model menu, open Manage Models, then Add Models > Custom Endpoint
+    2. Group name: LiteLLM. API key: your LITELLM_MASTER_KEY
+    3. Run this command again. It fills in the models"""
+
+
+def vscode_user_dir():
+    """VS Code's user folder. On WSL it is on the Windows side. VSCODE_USER_DIR overrides it (used by the tests)."""
+    folder = HOME / ".config/Code/User"
+    cmd = Path("/mnt/c/Windows/System32/cmd.exe")
+    if os.environ.get("VSCODE_USER_DIR"):
+        folder = Path(os.environ["VSCODE_USER_DIR"])
+    elif cmd.exists():
+        try:
+            run = dict(capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=10)
+            appdata = subprocess.run([cmd, "/c", "echo %APPDATA%"], cwd="/mnt/c", **run).stdout.strip()
+            folder = Path(subprocess.run(["wslpath", appdata], **run).stdout.strip()) / "Code/User"
+        except (OSError, ValueError, subprocess.TimeoutExpired):
+            raise Problem("VS Code not found")
+    if not folder.is_dir():
+        raise Problem("VS Code not found")
+    return folder
+
+
+def read_json(path, default):
+    try:
+        return json.loads(path.read_text(encoding="utf-8-sig") or json.dumps(default))
+    except FileNotFoundError:
+        return default
+    except ValueError as e:
+        raise Problem(f"cannot read {path}: {e}")
+
+
+def write_json(path, data):
+    with open(path, "w", encoding="utf-8", newline="") as f:
+        f.write(json.dumps(data, indent="\t", ensure_ascii=False) + "\n")
+
+
+def copilot_vscode(action, only=""):
+    """on, off or status. Status is on, off or "not set up"; on and off return whether the menu changed.
+
+    VS Code keeps the API key in its own secure storage, and the file only refers to it. A key cannot be added
+    through the file, so the LiteLLM entry has to be created once in VS Code. `off` saves the entry in state/
+    and `on` puts it back, so the key keeps working.
+    """
+    path = vscode_user_dir() / "chatLanguageModels.json"
+    saved_path = STATE / "copilot-vscode.json"
+    groups, saved = read_json(path, []), read_json(saved_path, None)
+    index = next((i for i, g in enumerate(groups)
+                  if g.get("vendor") == "customendpoint" and g.get("name") == "LiteLLM"), None)
+    if action == "status":
+        return "on" if index is not None else "off" if saved else "not set up"
+    entry = groups[index] if index is not None else saved
+    if not entry:
+        raise Problem("not set up")
+
+    # Every model seen so far, so that names and options you changed are kept
+    known = {m["id"]: m for m in [*(saved or {}).get("models", []), *entry.get("models", [])]}
+    if action == "on":
+        url, limit = f"{address()}/v1/chat/completions", compact_at()
+        models = []
+        for name in [only] if only else model_names():
+            default = {"id": name, "name": f"{name} (LiteLLM)", "url": "", "toolCalling": True, "vision": False,
+                       "maxInputTokens": 0, "maxOutputTokens": 16000}
+            known[name] = {**known.get(name, default), "url": url, "maxInputTokens": limit}
+            models.append(known[name])
+        new = {**entry, "models": models}
+        result = [*groups, new] if index is None else [*groups[:index], new, *groups[index + 1:]]
+    else:
+        result = [g for i, g in enumerate(groups) if i != index]
+
+    STATE.mkdir(exist_ok=True)
+    write_json(saved_path, {**entry, "models": list(known.values())})
+    if result != groups:
+        write_json(path, result)
+    return result != groups
+
+
+def refresh_copilot_vscode():
+    """After a change to the address, compact point or config.yaml."""
+    try:
+        if copilot_vscode("status") == "on" and copilot_vscode("on", read_state("copilot-vscode")):
+            print("Copilot VS Code: model menu updated")
+    except Problem as e:
+        if str(e) != "VS Code not found":
+            print(f"Copilot VS Code: model menu not updated, {e}", file=sys.stderr)
+
+
+# ---------------------------------------------------------------- on, off and status
+
+def current(target):
+    """on, off, or a message."""
+    if target == "vscode":
+        return claude_vscode("status")
+    if target == "copilot-vscode":
+        return copilot_vscode("status")
+    if (STATE / target).exists():
+        return "on"
+    if target == "copilot" and not shutil.which("copilot"):
+        raise Problem("not installed")
+    return "off"
+
+
+def describe(target, state):
+    if target == "copilot-vscode":
+        return f"LiteLLM models in the menu ({read_state(target) or 'all'})" if state == "on" else "no LiteLLM models in the menu"
+    return f"LiteLLM ({model_of(target)})" if state == "on" else "normal login"
+
+
+def switch(target, action, model):
+    """Returns False if the target was skipped."""
+    label = TARGETS[target]
+    try:
+        now = current(target)
+        if now == "not set up":
+            raise Problem(now)
+        if action == "off" and now == "off":
+            print(f"{label}: already off, {describe(target, 'off')}")
+            return True
+        same = action == "on" and now == "on" and read_state(target) == model
+        if target == "vscode":
+            claude_vscode(action)
+        elif target == "copilot-vscode":
+            same = not copilot_vscode(action, model) and same
+        elif action == "on":
+            load_shell()
+    except Problem as e:
+        print(f"{label}: skipped, {e}")
+        if str(e) == "not set up" and action == "on":
+            print(SETUP)
+        return False
+    if action == "on":
+        write_state(target, model)
+    else:
+        (STATE / target).unlink(missing_ok=True)
+    print(f"{label}: {'already on, ' if same else ''}{describe(target, action)}")
+    if action == "on" and target in ("cli", "copilot") and not SHELL_READY:
+        print(f"  {NOT_READY}")
+    return True
+
+
+def switch_all(targets, args):
+    action, model = (*args, "", "")[:2]
+    if action not in ("on", "off"):
+        raise Problem(__doc__.strip())
+    if action == "on" and model:
+        need_model(model)
+    return all([switch(t, action, model) for t in targets])
+
+
+def proxy_running():
+    return subprocess.run(["curl", "-s", "-f", "-m", "2", "-o", "/dev/null", f"{LOCAL}/health/liveliness"]).returncode == 0
+
+
+def status():
+    rows = []
+    for target, label in TARGETS.items():
+        try:
+            now = current(target)
+        except Problem as e:
+            now = str(e)
+        if now in ("on", "off"):
+            warn = now == "on" and target in ("cli", "copilot") and not SHELL_READY
+            now = describe(target, now) + (f", {NOT_READY}" if warn else "")
+        rows.append((label, now))
+    note = "tunnel off"
+    if env_value("LITELLM_URL"):
+        note = "LITELLM_URL in .env"
+    elif address() != LOCAL:
+        note = "tunnel on"
+    rows += [("Address", f"{address()} ({note})"), ("Compacts at", f"{compact_at()} tokens"),
+             ("Local proxy", "running" if proxy_running() else "not running")]
+    for label, value in rows:
+        print(f"{label + ':':<16} {value}")
+
+
+# ---------------------------------------------------------------- other commands
+
+def tunnel(action):
+    was_off = (STATE / "tunnel-off").exists()
+    if action == "on":
+        public = env_value("LITELLM_PUBLIC_URL")
+        if not public:
+            raise Problem(f"Set LITELLM_PUBLIC_URL in {ROOT}/.env first")
+        (STATE / "tunnel-off").unlink(missing_ok=True)
+        print(f"{'' if was_off else 'Already on. '}New chats use the tunnel: {public}")
+    elif action == "off":
+        write_state("tunnel-off")
+        print(f"{'Already off. ' if was_off else ''}New chats use {LOCAL}")
+    else:
+        raise Problem("Usage: llm-model-switch tunnel on | off")
+    if env_value("LITELLM_URL"):
+        print(f"But LITELLM_URL in .env overrides this: {env_value('LITELLM_URL')}")
+    refresh_copilot_vscode()
+
+
+def compact(value):
+    # The limits come from Claude Code: its window is 100000 to 200000 here, and it compacts 29000 before the end
+    if value:
+        number = re.sub(r"[kK]$", "000", value)
+        if not re.fullmatch(r"[1-9]\d{4,5}", number) or not 71000 <= int(number) <= 171000:
+            raise Problem("Use a number from 71000 to 171000, e.g. llm-model-switch compact 120000")
+        write_state("compact-at", number)
+        refresh_copilot_vscode()
+    print(f"New chats are summarized at about {compact_at()} tokens")
+
+
+def reload():
+    """Restart the proxy so that it uses config.yaml. A config with mistakes is never loaded."""
+    try:
+        print(f"config.yaml is OK: {check_config()} models")
+    except Problem as e:
+        raise Problem(f"{e}\nNot restarted: the proxy keeps running with its old config.")
+    systemctl = ["systemctl", "--user"]
+    if not shutil.which("systemctl") or subprocess.run([*systemctl, "cat", "litellm"], capture_output=True).returncode:
+        raise Problem("The proxy is not a systemd service named litellm: stop it and run start-litellm-proxy.py again.")
+    print("Restarting the proxy, this usually takes half a minute...", flush=True)
+    if subprocess.run([*systemctl, "restart", "litellm"]).returncode:
+        raise Problem("systemctl could not restart the proxy")
+    logs = "See: journalctl --user -u litellm -n 50"
+    began = shown = time.monotonic()
+    while True:
+        if proxy_running():
+            print(f"The proxy is ready, after {time.monotonic() - began:.0f} seconds.")
+            return refresh_copilot_vscode()
+        crashes = subprocess.run([*systemctl, "show", "litellm", "-p", "NRestarts", "--value"], capture_output=True, text=True).stdout
+        if crashes.strip() not in ("", "0"):
+            raise Problem(f"The proxy stops right after it starts. {logs}")
+        now = time.monotonic()
+        if now - began > int(os.environ.get("RELOAD_TIMEOUT", 240)):
+            raise Problem(f"The proxy did not start. {logs}")
+        if now - shown > 10:
+            print(f"  still starting, {now - began:.0f} seconds...", flush=True)
+            shown = now
+        time.sleep(1)
+
+
+def menu():
+    names = model_names()
+    if shutil.which("fzf"):
+        choice = subprocess.run(["fzf", "--height", "15"], input="\n".join(names), stdout=subprocess.PIPE, text=True).stdout.strip()
+        if not choice:
+            raise Problem("No model selected")
+        return choice
+    print("Select a model for Claude Code:")
+    for i, name in enumerate(names, 1):
+        print(f"{i:4}) {name}")
+    try:
+        choice = input(f"Number (1-{len(names)}): ").strip()
+    except EOFError:
+        choice = ""
+    if not re.fullmatch(r"[1-9]\d{0,3}", choice) or int(choice) > len(names):
+        raise Problem("Invalid selection")
+    return names[int(choice) - 1]
+
+
+# ---------------------------------------------------------------- run Claude Code and Copilot CLI through LiteLLM
+
+def proxy_answer(url, path, key):
+    """The HTTP status for an empty request. LiteLLM rejects it without reaching a model, so this costs nothing."""
+    return subprocess.run(
+        ["curl", "-s", "--connect-timeout", "2", "-m", "10", "-o", "/dev/null", "-w", "%{http_code}", url + path,
+         "-H", f"Authorization: Bearer {key}", "-H", "content-type: application/json", "-d", "{}"],
+        capture_output=True, text=True).stdout
+
+
+def run(target, command, required=False):
+    """Replace this program with `command`, connected to LiteLLM.
+
+    Proxy unreachable, or no key in .env: use the normal login, or stop if `required`.
+    Proxy reachable but misconfigured (bad key, blocked path): stop.
+    Messages go to stderr, because VS Code reads stdout as chat data.
+    """
+    copilot = target == "copilot"
+    url, key, model = address(), env_value("LITELLM_MASTER_KEY"), model_of(target)
+    path = "/v1/chat/completions" if copilot else "/v1/messages"
+    problem = ""
+    if not os.access(ENV_FILE, os.R_OK):
+        problem = f"Cannot read {ENV_FILE}"
+    elif not key:
+        problem = f"LITELLM_MASTER_KEY is empty in {ENV_FILE}"
+    else:
+        code = proxy_answer(url, path, key)
+        if code in ("", "000", "502", "503", "504", "530") or code.startswith("52"):
+            problem = f"Cannot reach the proxy at {url} (HTTP {code})"
+        elif code == "404":
+            raise Problem(f"{url} does not forward {path}: allow it in ~/.cloudflared/config.yml and restart cloudflared")
+        elif code in ("401", "403"):
+            raise Problem(f"{url} rejected the key in {ENV_FILE} (HTTP {code})")
+
+    env = dict(os.environ)
+    if problem:
+        if required:
+            raise Problem(problem)
+        print(f"{problem}: using your normal {'Copilot' if copilot else 'Claude'} login", file=sys.stderr)
+    elif copilot:  # see `copilot help providers-env`
+        env.update(COPILOT_PROVIDER_TYPE="openai", COPILOT_PROVIDER_BASE_URL=f"{url}/v1", COPILOT_PROVIDER_API_KEY=key,
+                   COPILOT_PROVIDER_WIRE_API="completions", COPILOT_MODEL=model)
+        env.setdefault("COPILOT_PROVIDER_MAX_PROMPT_TOKENS", str(compact_at()))
+        env.setdefault("COPILOT_PROVIDER_MAX_OUTPUT_TOKENS", "16000")
+    else:
+        env.pop("ANTHROPIC_API_KEY", None)
+        env.update(ANTHROPIC_BASE_URL=url, ANTHROPIC_AUTH_TOKEN=key, ANTHROPIC_MODEL=model, ANTHROPIC_DEFAULT_OPUS_MODEL=model,
+                   ANTHROPIC_DEFAULT_SONNET_MODEL=model, ANTHROPIC_DEFAULT_HAIKU_MODEL=model)
+        env.setdefault("CLAUDE_CODE_MAX_CONTEXT_TOKENS", "200000")
+        reply = env.setdefault("CLAUDE_CODE_MAX_OUTPUT_TOKENS", "16000")
+        # Claude Code compacts before its window is full: it keeps room for a reply (at most 20000) plus 13000 tokens
+        room = min(int(reply) if reply.isdigit() else 20000, 20000) + 13000
+        env.setdefault("CLAUDE_CODE_AUTO_COMPACT_WINDOW", str(compact_at() + room))
+    sys.stdout.flush()
+    try:
+        os.execvpe(command[0], command, env)
+    except FileNotFoundError:
+        raise Problem(f"{command[0]} is not installed")
+
+
+def start(model, args):
+    """Start Claude Code on one model."""
+    need_model(model)
+    os.environ["LITELLM_MODEL"] = model
+    run("cli", ["claude", "--model", model, *args], required=True)
+
+
+def is_program(path):
+    return path.startswith("/") and os.path.isfile(path) and os.access(path, os.X_OK)
+
+
+def main(args):
+    command, rest = (args[0], args[1:]) if args else ("", [])
+    first = rest[0] if rest else ""
+    if is_program(command):  # VS Code starts its own copy of Claude Code through this program
+        run("vscode", args)
+    elif command == "run" and first in ("claude", "copilot"):  # used by shell.sh
+        run("cli" if first == "claude" else "copilot", rest)
+    elif command == "":
+        model = menu()
+        print(f"Starting Claude Code on {model}")
+        start(model, [])
+    elif command in ("on", "off"):
+        return switch_all(TARGETS, args)
+    elif command in ("claude", "copilot"):
+        both = {"claude": {"cli": "cli", "vscode": "vscode"}, "copilot": {"cli": "copilot", "vscode": "copilot-vscode"}}[command]
+        return switch_all([both[first]], rest[1:]) if first in both else switch_all(both.values(), rest)
+    elif command == "tunnel":
+        tunnel(first)
+    elif command == "compact":
+        compact(first)
+    elif command == "reload":
+        reload()
+    elif command == "status":
+        status()
+    elif command in ("help", "-h", "--help"):
+        print(__doc__.strip())
+    else:
+        start(command, rest)
+    return True
+
+
+if __name__ == "__main__":
+    use_venv()
+    try:
+        sys.exit(0 if main(sys.argv[1:]) else 1)
+    except Problem as problem:
+        sys.exit(str(problem))
+    except KeyboardInterrupt:
+        sys.exit(130)
