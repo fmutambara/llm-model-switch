@@ -38,7 +38,7 @@ def test_not_set_up_explains_and_changes_nothing(home):
 
 def test_on_matches_config(menu):
     switch(menu, "on")
-    assert set(models(menu)) == set(re.findall(r"model_name: (\S+)", menu.config.read_text()))
+    assert set(models(menu)) == set(re.findall(r"model_name: (\S+)", menu.config.read_text())) - {"copilot/*"}
     assert {m["url"] for m in models(menu).values()} == {f"{PUBLIC}/v1/chat/completions"}
 
 

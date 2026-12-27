@@ -29,7 +29,6 @@ model_list:
     litellm_params: {model: deepinfra/deepseek-ai/DeepSeek-V4.1-Flash, api_key: os.environ/DEEPINFRA_API_KEY}
   - model_name: deepinfra/glm-flash
     litellm_params: {model: deepinfra/zai-org/GLM-5.3-Flash, api_key: os.environ/DEEPINFRA_API_KEY}
-  # LiteLLM does not know the prices of these two yet. Without a price, the budget does not count them
   - model_name: deepinfra/qwen4-35b
     litellm_params: {model: deepinfra/Qwen/Qwen4-35B-A3B, api_key: os.environ/DEEPINFRA_API_KEY,
                      input_cost_per_token: 0.06e-6, output_cost_per_token: 0.36e-6, cache_read_input_token_cost: 0.003e-6}
@@ -38,6 +37,8 @@ model_list:
                      input_cost_per_token: 1.19e-6, output_cost_per_token: 3.74e-6, cache_read_input_token_cost: 0.221e-6}
   - model_name: copilot/claude-haiku-5.5
     litellm_params: {model: github_copilot/claude-haiku-5.5}
+  - model_name: copilot/*
+    litellm_params: {model: github_copilot/*}
   - model_name: auto
     litellm_params:
       model: auto_router/complexity_router
@@ -64,7 +65,6 @@ router_settings:
     - or/inkling-small: [or/luna]
     - or/luna: [copilot/claude-haiku-5.5]
 
-# Hides keys, passwords and personal data from the models, also in files and command output.
 guardrails:
   - guardrail_name: hide-sensitive-data
     litellm_params:

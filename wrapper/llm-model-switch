@@ -30,6 +30,7 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.request
 from contextlib import contextmanager
 from itertools import cycle
 from pathlib import Path
@@ -40,6 +41,7 @@ from switch_settings import (CONFIG, ENV_FILE, HOME, LOCAL, ROOT, STATE, address
 
 PROGRAM = ROOT / "wrapper/llm-model-switch"
 BASHRC = HOME / ".bashrc"
+ALL_COPILOT = "copilot/*"  # the entry in config.yaml that lets every Copilot model through
 TARGETS = {"cli": "Claude CLI", "vscode": "Claude VS Code", "copilot": "Copilot CLI", "copilot-vscode": "Copilot VS Code"}
 
 
@@ -58,29 +60,65 @@ def load_yaml():
 
 
 def missing_keys():
-    """Every model_name in config.yaml, with the setting it needs that is empty in .env, or an empty text."""
+    """For every model in config.yaml: the setting it needs that is empty in .env, or an empty text."""
     yaml = load_yaml()
+    missing = {}
     try:
-        models = [(str(m["model_name"]), str(m["litellm_params"].get("api_key", "")))
-                  for m in yaml.safe_load(CONFIG.read_text())["model_list"]]
+        for m in yaml.safe_load(CONFIG.read_text())["model_list"]:
+            key = str(m["litellm_params"].get("api_key", ""))
+            setting = key.removeprefix("os.environ/")
+            missing[str(m["model_name"])] = setting if setting != key and not env_value(setting) else ""
     except (OSError, yaml.YAMLError, KeyError, TypeError, AttributeError) as e:
         raise Problem(f"No models found in {CONFIG}: {e}")
-    prefix = "os.environ/"
-    return {name: key.removeprefix(prefix) if key.startswith(prefix) and not env_value(key.removeprefix(prefix)) else ""
-            for name, key in models}
+    return missing
 
 
 def model_names():
-    """The models you have a key for, with auto first."""
-    return sorted((name for name, missing in missing_keys().items() if not missing), key=lambda n: (n != "auto", n))
+    """The models in config.yaml that are not missing a key, with auto first."""
+    return sorted((name for name, setting in missing_keys().items() if not setting and name != ALL_COPILOT),
+                  key=lambda n: (n != "auto", n))
+
+
+def copilot_models():
+    """The chat models that GitHub Copilot offers you now, as copilot/<name>."""
+    try:
+        token = (STATE / "github_copilot/access-token").read_text().strip()
+    except OSError:
+        token = ""
+    if not token:
+        raise Problem("Copilot models are not listed: log in to GitHub Copilot first, see the README")
+    base = os.environ.get("GITHUB_COPILOT_API_BASE") or "https://api.githubcopilot.com"
+    request = urllib.request.Request(f"{base}/models", headers={
+        "Authorization": f"Bearer {token}", "Copilot-Integration-Id": "vscode-chat", "Editor-Version": "vscode/1.95.0"})
+    try:
+        with urllib.request.urlopen(request, timeout=10) as answer:
+            models = json.load(answer)["data"]
+        return sorted(f"copilot/{m['id']}" for m in models
+                      if m.get("model_picker_enabled") and m["capabilities"]["type"] == "chat"
+                      and (m.get("policy") or {}).get("state", "enabled") == "enabled")
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
+        raise Problem(f"Copilot models are not listed: {e}")
+
+
+def all_models():
+    """model_names(), and what Copilot offers now. Without an answer from Copilot, only model_names()."""
+    names = model_names()
+    if ALL_COPILOT in missing_keys():
+        try:
+            names += [name for name in copilot_models() if name not in names]
+        except Problem as e:
+            print(e, file=sys.stderr)
+    return names
 
 
 def need_model(name):
-    names = model_names()
-    if missing_keys().get(name):
-        raise Problem(f"{name} needs {missing_keys()[name]} in {ENV_FILE}. Add it, then run: llm-model-switch reload")
-    if name not in names:
-        raise Problem("\n  ".join([f"Unknown model or command '{name}'. See llm-model-switch help. Models:", *names]))
+    missing = missing_keys()
+    if name not in missing or name == ALL_COPILOT:
+        if ALL_COPILOT in missing and name.startswith("copilot/") and name in copilot_models():
+            return
+        raise Problem("\n  ".join([f"Unknown model or command '{name}'. See llm-model-switch help. Models:", *all_models()]))
+    if missing[name]:
+        raise Problem(f"{name} needs {missing[name]} in {ENV_FILE}. Add it, then run: llm-model-switch reload")
 
 
 def check_config():
@@ -462,7 +500,7 @@ def reload():
 
 
 def menu():
-    names = model_names()
+    names = all_models()
     if shutil.which("fzf"):
         choice = subprocess.run(["fzf", "--height", "15"], input="\n".join(names), stdout=subprocess.PIPE, text=True).stdout.strip()
         if not choice:

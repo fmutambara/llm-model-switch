@@ -27,7 +27,12 @@ class Home:
 
         for folder in ("wrapper", "litellm-config"):
             shutil.copytree(REPO / folder, self.root / folder, ignore=shutil.ignore_patterns("__pycache__"))
-        self.env_file.write_text(f"LITELLM_MASTER_KEY=test-key\nOPENROUTER_API_KEY=other-key\nOPENAI_API_KEY=a\nDEEPINFRA_API_KEY=b\nLITELLM_PUBLIC_URL={PUBLIC}\n")
+        self.env_file.write_text(
+            "LITELLM_MASTER_KEY=test-key\n"
+            "OPENROUTER_API_KEY=other-key\n"
+            "OPENAI_API_KEY=a\n"
+            "DEEPINFRA_API_KEY=b\n"
+            f"LITELLM_PUBLIC_URL={PUBLIC}\n")
         self.bashrc.write_text("export FROM_BASHRC=1")  # no newline at the end
         self.settings.parent.mkdir(parents=True)
         self.settings.write_text('{\n    "a": 1\n}\n')

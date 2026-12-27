@@ -141,17 +141,19 @@ def test_compact_refuses(home, value):
 
 
 def test_models_without_a_key_are_left_out(home):
-    assert "openai/luna" in home.command("typo").output and "deepinfra/glm" in home.command("typo").output
+    menu = home.command("typo").output
+    assert "openai/luna" in menu and "deepinfra/glm" in menu
     home.env_file.write_text("LITELLM_MASTER_KEY=k\nOPENROUTER_API_KEY=k\nOPENAI_API_KEY=\n")  # empty, and not there at all
     menu = home.command("typo").output
-    assert "openai/" not in menu and "deepinfra/" not in menu and "or/luna" in menu and "copilot/" in menu and "auto" in menu
+    assert "openai/" not in menu and "deepinfra/" not in menu
+    assert "or/luna" in menu and "copilot/" in menu and "auto" in menu
     for model, key in (("openai/luna", "OPENAI_API_KEY"), ("deepinfra/glm", "DEEPINFRA_API_KEY")):
         result = home.command(model)
         assert result.returncode != 0 and f"needs {key}" in result.output
 
 
-def test_every_model_with_a_price_of_its_own_counts_for_the_budget():
-    """A price such as 1e-6 without a dot is read as text."""
+def test_prices_in_config_are_numbers():
+    """YAML reads a price such as 1e-6, without a dot, as text. The budget would not count it."""
     models = [m["litellm_params"] for m in yaml.safe_load((REPO / "litellm-config/config.yaml").read_text())["model_list"]]
     prices = [value for m in models for name, value in m.items() if "cost" in name]
     assert prices and all(isinstance(price, float) and 0 < price < 1e-3 for price in prices)
