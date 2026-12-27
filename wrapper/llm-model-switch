@@ -14,6 +14,9 @@ Switch new chats to LiteLLM, or back to your normal login (default model: auto):
   llm-model-switch copilot cli on [model] | off      only the `copilot` command
   llm-model-switch copilot vscode on [model] | off   only VS Code: LiteLLM models in Copilot's model menu
 
+Copilot models:
+  llm-model-switch copilot login        log in to GitHub Copilot, once, to use copilot/ models
+
 Proxy:
   llm-model-switch tunnel on | off      use LITELLM_PUBLIC_URL, or http://localhost:4000
   llm-model-switch reload               check config.yaml and restart the proxy
@@ -42,6 +45,7 @@ from switch_settings import (CONFIG, ENV_FILE, HOME, LOCAL, ROOT, STATE, address
 PROGRAM = ROOT / "wrapper/llm-model-switch"
 BASHRC = HOME / ".bashrc"
 ALL_COPILOT = "copilot/*"  # the entry in config.yaml that lets every Copilot model through
+COPILOT_LOGIN = STATE / "github_copilot/access-token"  # written by LiteLLM, and also read by the proxy
 TARGETS = {"cli": "Claude CLI", "vscode": "Claude VS Code", "copilot": "Copilot CLI", "copilot-vscode": "Copilot VS Code"}
 
 
@@ -82,11 +86,11 @@ def model_names():
 def copilot_models():
     """The chat models that GitHub Copilot offers you now, as copilot/<name>."""
     try:
-        token = (STATE / "github_copilot/access-token").read_text().strip()
+        token = COPILOT_LOGIN.read_text().strip()
     except OSError:
         token = ""
     if not token:
-        raise Problem("Copilot models are not listed: log in to GitHub Copilot first, see the README")
+        raise Problem("Copilot models are not listed: log in first with: llm-model-switch copilot login")
     base = os.environ.get("GITHUB_COPILOT_API_BASE") or "https://api.githubcopilot.com"
     request = urllib.request.Request(f"{base}/models", headers={
         "Authorization": f"Bearer {token}", "Copilot-Integration-Id": "vscode-chat", "Editor-Version": "vscode/1.95.0"})
@@ -97,7 +101,33 @@ def copilot_models():
                       if m.get("model_picker_enabled") and m["capabilities"]["type"] == "chat"
                       and (m.get("policy") or {}).get("state", "enabled") == "enabled")
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
-        raise Problem(f"Copilot models are not listed: {e}")
+        raise Problem(f"Copilot models are not listed: {e}") from e
+
+
+def copilot_login():
+    """Log in to GitHub Copilot with a code, through LiteLLM. Keeps a login that still works."""
+    if COPILOT_LOGIN.exists():
+        try:
+            print(f"Already logged in to GitHub Copilot: {len(copilot_models())} models")
+            return
+        except Problem as e:
+            if getattr(e.__cause__, "code", 0) == 401:
+                COPILOT_LOGIN.unlink()  # expired. LiteLLM would keep using it
+            elif e.__cause__:
+                raise
+    os.environ.update(GITHUB_COPILOT_TOKEN_DIR=str(COPILOT_LOGIN.parent), PYTHON_DOTENV_DISABLED="1")
+    print("Enter the code below within a minute, and wait until this command is done. If a new code appears, use that one.", flush=True)
+    try:
+        from litellm.llms.github_copilot.authenticator import Authenticator
+        Authenticator().get_access_token()
+    except ImportError:
+        raise Problem(f"LiteLLM not found. Run: cd {ROOT} && uv sync")
+    except Exception as e:
+        raise Problem(f"Not logged in: {e}")
+    if not COPILOT_LOGIN.exists():
+        raise Problem(f"The login could not be saved in {COPILOT_LOGIN}")
+    COPILOT_LOGIN.chmod(0o600)
+    print(f"Logged in to GitHub Copilot: {len(copilot_models())} models. Pick one with: llm-model-switch")
 
 
 def all_models():
@@ -602,6 +632,8 @@ def main(args):
         start(model, [])
     elif command in ("on", "off"):
         return switch_all(TARGETS, args)
+    elif command == "copilot" and first == "login":
+        copilot_login()
     elif command in ("claude", "copilot"):
         both = {"claude": {"cli": "cli", "vscode": "vscode"}, "copilot": {"cli": "copilot", "vscode": "copilot-vscode"}}[command]
         return switch_all([both[first]], rest[1:]) if first in both else switch_all(both.values(), rest)

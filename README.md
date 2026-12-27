@@ -22,10 +22,10 @@ Fill in `.env`:
 - `OPENAI_API_KEY` (optional): your [OpenAI](https://platform.openai.com/api-keys) key, for `openai/` models
 - `DEEPINFRA_API_KEY` (optional): your [DeepInfra](https://deepinfra.com/dash/api_keys) key, for `deepinfra/` models
 
-For `copilot/` models, log in once:
+For `copilot/` models, log in once. It shows a code to enter on GitHub:
 
 ```bash
-GITHUB_COPILOT_TOKEN_DIR=~/.config/llm-model-switch/state/github_copilot ~/.config/llm-model-switch/.venv/bin/python -c "from litellm.llms.github_copilot.authenticator import Authenticator; Authenticator().get_access_token()"
+llm-model-switch copilot login
 ```
 
 ## Run

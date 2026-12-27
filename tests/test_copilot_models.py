@@ -20,11 +20,19 @@ OFFERS = [offer("new-model"), offer("claude-haiku-5.5"), offer("allowed", policy
 def copilot(home):
     """Runs a command while logged in to Copilot."""
     class Answer(BaseHTTPRequestHandler):
+        def answer(self, code, data):
+            self.send_response(code)
+            self.end_headers()
+            self.wfile.write(json.dumps(data).encode())
+
         def do_GET(self):
             ok = self.path == "/models" and self.headers["Authorization"] == "Bearer my-token"
-            self.send_response(200 if ok else 401)
-            self.end_headers()
-            self.wfile.write(json.dumps({"data": OFFERS}).encode())
+            self.answer(200 if ok else 401, {"data": OFFERS})
+
+        def do_POST(self):  # GitHub's login
+            self.rfile.read(int(self.headers["Content-Length"]))
+            self.answer(200, {"/code": {"device_code": "d", "user_code": "ABCD-1234", "verification_uri": "https://github.test/device"},
+                              "/token": {"access_token": "my-token"}}[self.path])
 
         def log_message(self, *args):
             pass
@@ -34,7 +42,9 @@ def copilot(home):
     login.write_text("my-token\n")
     server = HTTPServer(("127.0.0.1", 0), Answer)
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    yield lambda *args: home.command(*args, GITHUB_COPILOT_API_BASE=f"http://127.0.0.1:{server.server_port}")
+    url = f"http://127.0.0.1:{server.server_port}"
+    yield lambda *args: home.command(*args, GITHUB_COPILOT_API_BASE=url, GITHUB_COPILOT_DEVICE_CODE_URL=f"{url}/code",
+                                     GITHUB_COPILOT_ACCESS_TOKEN_URL=f"{url}/token")
     server.shutdown()
     server.server_close()
 
@@ -59,8 +69,8 @@ def test_other_copilot_models_are_refused(copilot, name):
 
 def test_not_logged_in(home):
     result = home.command()
-    assert "log in to GitHub Copilot" in result.stderr and "or/luna" in result.stdout and "copilot/*" not in result.stdout
-    assert "log in to GitHub Copilot" in home.command("copilot/new-model").stderr
+    assert "llm-model-switch copilot login" in result.stderr and "or/luna" in result.stdout and "copilot/*" not in result.stdout
+    assert "llm-model-switch copilot login" in home.command("copilot/new-model").stderr
     assert given(home.command("or/luna"))["ANTHROPIC_MODEL"] == "or/luna"
 
 
@@ -68,3 +78,26 @@ def test_copilot_does_not_answer(home, copilot):
     (home.root / "state/github_copilot/access-token").write_text("expired")
     result = copilot()
     assert "401" in result.stderr and "or/luna" in result.stdout and "expired" not in result.output
+
+
+@pytest.mark.parametrize("before", [None, "", "expired"])
+def test_login(home, copilot, before):
+    login = home.root / "state/github_copilot/access-token"
+    login.unlink() if before is None else login.write_text(before)
+    result = copilot("copilot", "login")
+    assert result.returncode == 0 and "ABCD-1234" in result.stdout and "3 models" in result.stdout, result.output
+    assert login.read_text() == "my-token" and login.stat().st_mode & 0o777 == 0o600
+    assert "copilot/new-model" in copilot().stdout
+
+
+def test_login_twice(copilot):
+    result = copilot("copilot", "login")
+    assert "Already logged in" in result.stdout and "ABCD-1234" not in result.output
+
+
+def test_login_is_kept_when_copilot_does_not_answer(home):
+    login = home.root / "state/github_copilot/access-token"
+    login.parent.mkdir(parents=True)
+    login.write_text("my-token")
+    result = home.command("copilot", "login", GITHUB_COPILOT_API_BASE="http://127.0.0.1:1")
+    assert result.returncode != 0 and login.read_text() == "my-token"
