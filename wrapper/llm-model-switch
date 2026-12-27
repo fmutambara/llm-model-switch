@@ -77,10 +77,13 @@ def missing_keys():
     return missing
 
 
+def auto_first(names):
+    return sorted(names, key=lambda n: (n != "auto", n))
+
+
 def model_names():
     """The models in config.yaml that are not missing a key, with auto first."""
-    return sorted((name for name, setting in missing_keys().items() if not setting and name != ALL_COPILOT),
-                  key=lambda n: (n != "auto", n))
+    return auto_first(name for name, setting in missing_keys().items() if not setting and name != ALL_COPILOT)
 
 
 def copilot_models():
@@ -135,7 +138,7 @@ def all_models():
     names = model_names()
     if ALL_COPILOT in missing_keys():
         try:
-            names += [name for name in copilot_models() if name not in names]
+            return auto_first({*names, *copilot_models()})
         except Problem as e:
             print(e, file=sys.stderr)
     return names
