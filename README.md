@@ -26,7 +26,7 @@ models you chose. Run it again to change something: what you have is filled in.
 
 The keys go in `.env`: [OpenRouter](https://openrouter.ai/) for `or/` models, [OpenAI](https://platform.openai.com/api-keys)
 for `openai/`, and [DeepInfra](https://deepinfra.com/dash/api_keys) for `deepinfra/`. For `copilot/` models it logs you in
-to GitHub, which you can also do with `llm-model-switch copilot login`. The rest goes in `litellm-config/config.yaml`.
+to GitHub, which you can also do with `llm-model-switch copilot login`. For others, see [Add a provider](#add-a-provider). The rest goes in `litellm-config/config.yaml`.
 
 Rather write these files yourself? Edit `.env`, run `llm-model-switch config example`, and edit `config.yaml`.
 
@@ -121,6 +121,26 @@ llm-model-switch reload
 
 It checks the file for mistakes, then restarts the proxy. Replies in progress are cut off. The proxy must run in the
 [background](#run-in-the-background). If it doesn't, stop it and start it again yourself.
+
+## Add a provider
+
+LiteLLM supports many more providers, such as Groq, Anthropic, Gemini and Mistral. Choose "Add another provider..." in `setup`,
+or add one without going through the other questions:
+
+| Command | What it does |
+|---|---|
+| `llm-model-switch providers` | List the providers you use |
+| `llm-model-switch providers add` | Search about 100 providers, and add one |
+| `llm-model-switch providers add groq` | Add this one, or add more of its models or change its key |
+
+It asks for the key, which goes in `.env`, and which models you want. Then run `llm-model-switch reload`. `auto` does not use
+them until you add them to a level in `setup`.
+
+- If a provider gives no list of its models, you see the ones LiteLLM knows, and you can type other names.
+- Servers of your own work too: Ollama, LM Studio, vLLM, or another LiteLLM proxy. They ask for an address.
+- LiteLLM does not know the price of every model. Your spending limit does not count models without a price.
+- Bedrock, Vertex AI, Azure and others with a login of their own are not in the list. Write those in `config.yaml` yourself, as
+  in [LiteLLM's documentation](https://docs.litellm.ai/docs/providers). `setup` leaves them as they are.
 
 ## Update LiteLLM
 

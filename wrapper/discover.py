@@ -6,11 +6,12 @@ import re
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
-from switch_settings import CONFIG, NO_CONFIG, ROOT, STATE, VENV, Problem, env_value
+from providers import NO_ANSWER, catalogue, is_ready, known_models, load_litellm, provider_offers
+from switch_settings import CONFIG, NO_CONFIG, ROOT, STATE, Problem, env_value
 
 COPILOT_LOGIN = STATE / "github_copilot/access-token"  # written by LiteLLM, and also read by the proxy
-NO_ANSWER = (OSError, ValueError, KeyError, TypeError, AttributeError)
-# The start of a model's name in the menu: LiteLLM's name for the provider, where it lists its models, and the key for it
+# The start of a model's name in the menu: LiteLLM's name for the provider, where it lists its models, and the key for it.
+# All others are in providers.py
 PROVIDERS = {
     "copilot": ("github_copilot", "GITHUB_COPILOT_API_BASE", "https://api.githubcopilot.com", ""),
     "or": ("openrouter", "OPENROUTER_API_BASE", "https://openrouter.ai/api/v1", "OPENROUTER_API_KEY"),
@@ -44,6 +45,8 @@ def copilot_token():
 
 
 def has_key(prefix):
+    if prefix not in PROVIDERS:
+        return is_ready(prefix)
     return bool(copilot_token() if prefix == "copilot" else env_value(PROVIDERS[prefix][3]))
 
 
@@ -53,13 +56,6 @@ def ask(prefix, key, **headers):
         "Authorization": f"Bearer {key}", "User-Agent": "llm-model-switch", **headers})
     with urllib.request.urlopen(request, timeout=10) as answer:
         return json.load(answer)["data"]
-
-
-def known_models():
-    """LiteLLM's own list, with what models can do and cost."""
-    for path in VENV.glob("lib/python*/site-packages/litellm/model_prices_and_context_window_backup.json"):
-        return json.loads(path.read_text())
-    return {}
 
 
 def copilot_offers():
@@ -118,6 +114,8 @@ def other_offers(prefix):
 
 
 def offers(prefix):
+    if prefix not in PROVIDERS:
+        return provider_offers(prefix)
     if prefix != "copilot":
         return other_offers(prefix)
     entries = copilot_offers()
@@ -127,6 +125,8 @@ def offers(prefix):
 def all_offers(prefixes):
     """{prefix: (entries, names)} of the providers that answered. Prints why the others did not."""
     prefixes = [p for p in prefixes if has_key(p)]
+    if set(prefixes) - set(PROVIDERS):
+        load_litellm()  # here, because it changes settings that the threads share
     found = {}
     with ThreadPoolExecutor() as pool:
         for prefix, answer in [(p, pool.submit(offers, p)) for p in prefixes]:
@@ -141,7 +141,12 @@ def all_offers(prefixes):
 
 def prefix_of(entry):
     provider = entry["litellm_params"]["model"].partition("/")[0]
-    return next((p for p, (name, *_) in PROVIDERS.items() if name == provider), "")
+    return next((p for p, (name, *_) in PROVIDERS.items() if name == provider), provider if provider in catalogue() else "")
+
+
+def added_providers(config):
+    """The providers in config.yaml that are not in PROVIDERS."""
+    return sorted({prefix_of(m) for m in config.get("model_list") or []} - {"", *PROVIDERS})
 
 
 def remove(config, gone):
@@ -168,13 +173,13 @@ def in_config(config, found):
     return models
 
 
-def with_model(entry):
-    """The text of config.yaml with one more model. Keeps your comments and layout when it can."""
+def with_models(entries):
+    """config.yaml with more models, and its text. Keeps your comments and layout when it can."""
     config, text = read_config(), CONFIG.read_text()
     wanted = copy.deepcopy(config)
-    wanted["model_list"] = [entry, *(config.get("model_list") or [])]
+    wanted["model_list"] = [*entries, *(config.get("model_list") or [])]
     yaml = load_yaml()
-    lines = as_text([entry]).splitlines()
+    lines = as_text(entries).splitlines()
     match = re.search(r"^model_list:[ \t]*\n(?:[ \t]*(?:#.*)?\n)*?([ \t]*)- ", text, re.M)
     if match:
         start = text.index("\n", match.start()) + 1

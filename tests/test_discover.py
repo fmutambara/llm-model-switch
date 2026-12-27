@@ -55,7 +55,7 @@ def providers(home):
     class Answer(BaseHTTPRequestHandler):
         def do_GET(self):
             models = offered.offers.get(self.path.split("/")[1])
-            self.send_response(200 if models is not None else 500)
+            self.send_response(models if isinstance(models, int) else 200 if models is not None else 500)
             self.end_headers()
             self.wfile.write(json.dumps({"data": models}).encode())
 
@@ -94,7 +94,7 @@ class Question:
         choices = {getattr(c, "name", c): c for c in s.get("choices", [])}
         ticked = [c.value for c in choices.values() if getattr(c, "enabled", False)]
         values = [getattr(c, "value", c) for c in choices.values()]
-        result = (ticked or values[:1]) if self.kind == "fuzzy" else s.get("default", "")
+        result = (ticked or values[:1] if s.get("multiselect") else values[0]) if self.kind == "fuzzy" else s.get("default", "")
         for part, answer in ANSWERS.items():
             if part in s["message"]:
                 if answer == "STOP":
@@ -129,11 +129,11 @@ def setup(home, providers):
     home.root.joinpath("start-litellm-proxy.py").write_text("#!/bin/sh\necho PROXY STARTED\n")
     home.root.joinpath("start-litellm-proxy.py").chmod(0o755)
 
-    def run(**answers):
+    def run(*command, **answers):
         screen, terminal = pty.openpty()
         env = {"HOME": str(home.path), "PATH": f"{home.programs}:/usr/bin:/bin", "PYTHONPATH": str(package.parent),
                "ANSWERS": json.dumps(answers.pop("answers", {})), "VSCODE_USER_DIR": str(home.menu.parent), **providers.env, **answers}
-        result = subprocess.run([home.root / "wrapper/llm-model-switch", "setup"], env=env, stdin=terminal, capture_output=True, text=True, timeout=30)
+        result = subprocess.run([home.root / "wrapper/llm-model-switch", *(command or ["setup"])], env=env, stdin=terminal, capture_output=True, text=True, timeout=30)
         os.close(terminal)
         os.close(screen)
         calls = home.path / "calls"
@@ -266,15 +266,16 @@ def test_keys_in_a_list(monkeypatch, keys, ticked, result):
 
 
 def test_setup_needs_a_terminal(home):
-    result = home.command("setup")
-    assert result.returncode != 0 and "needs a terminal" in result.stderr
+    for command in (("setup",), ("providers", "add", "groq")):
+        result = home.command(*command)
+        assert result.returncode != 0 and "needs a terminal" in result.stderr
 
 
 def test_wrong_words_are_refused(home, providers):
     before = home.config.read_text()
     for args in (("config",), ("config", "typo"), ("models", "typo"), ("models", "add"),
                  ("models", "add", "or/typo"), ("models", "add", "typo"), ("models", "add", "or/maker/new:free", "or/luna"),
-                 ("models", "add", "or/maker/new:free", "status")):
+                 ("models", "add", "or/maker/new:free", "status"), ("models", "add", "groq/x"), ("providers", "typo")):
         result = providers.run(*args)
         assert result.returncode != 0 and result.stderr and "Traceback" not in result.stderr, args
     assert home.config.read_text() == before
@@ -315,3 +316,92 @@ def test_models_shows_missing_keys(home):
     home.env_file.write_text("LITELLM_MASTER_KEY=k\nOPENROUTER_API_KEY=k\n")
     output = home.command("models").stdout
     assert output.startswith("auto\n") and "needs OPENAI_API_KEY" in next(line for line in output.splitlines() if line.startswith("openai/luna ")) and "copilot/*" not in output
+
+
+# ---------------------------------------------------------------- the other providers of LiteLLM
+
+@pytest.fixture
+def groq(home, providers):
+    """Groq, with an address in .env so that the local server answers."""
+    providers.offers["groq"] = [{"id": "new-model"}, {"id": "whisper-new"}, {"id": "other-model"}]
+    providers.env["GROQ_API_BASE"] = providers.env["OPENAI_API_BASE"].replace("openai", "groq")
+    return {"Groq key": "groq-secret", "Groq models": ["groq/new-model"]}
+
+
+def test_add_a_provider(home, providers, setup, groq):
+    home.config.write_text("# my note\n" + home.config.read_text())
+    before, old = home.config.read_text(), providers.models()
+    result = setup("providers", "add", "groq", answers=groq)
+    assert result.returncode == 0, result.stderr
+    assert "groq-secret" not in result.stdout + result.stderr and "GROQ_API_KEY=groq-secret" in home.env_file.read_text()
+    assert set(before.splitlines()) <= set(home.config.read_text().splitlines())  # your layout, auto and the rest stay
+    models = providers.models()
+    assert models.pop("groq/new-model")["litellm_params"] == {"model": "groq/new-model", "api_key": "os.environ/GROQ_API_KEY"} and models == old
+    offered = next(choices for _, message, choices, _ in result.questions if message == "Groq models")
+    assert offered == ["groq/new-model", "groq/other-model"]  # no speech
+    assert "groq/" in providers.run("providers").stdout and "groq/new-model" in providers.run("models").stdout
+    assert "groq/other-model\n" in providers.run("models", "find", "groq").stdout
+
+    # Again: only what is new, with the key you have
+    result = setup("providers", "add", "Groq", answers={"Groq models": ["groq/other-model"]})
+    assert ["groq/other-model"] in [q[2] for q in result.questions] and "groq/other-model" in providers.models()
+
+
+def test_wrong_key(home, providers, setup, groq):
+    providers.offers["groq"] = 401
+    before = home.config.read_text()
+    result = setup("providers", "add", "groq", answers=groq)
+    assert result.returncode != 0 and "does not accept GROQ_API_KEY" in result.stdout and home.config.read_text() == before
+
+
+def test_no_key(home, providers, setup):
+    before = home.config.read_text(), home.env_file.read_text()
+    result = setup("providers", "add", "groq")
+    assert result.returncode != 0 and "needs a key" in result.stderr and before == (home.config.read_text(), home.env_file.read_text())
+
+
+def test_without_a_list_litellm_knows_some_and_you_can_type_others(home, providers, setup, groq):
+    providers.offers["groq"] = 404
+    result = setup("providers", "add", "groq", answers={**groq, "Groq models": [], "Other Groq models": "my/model groq/second"})
+    assert result.returncode == 0 and "may be out of date" in result.stdout, result.stderr
+    assert {"groq/my/model", "groq/second"} <= set(providers.models())
+    known = next(choices for _, message, choices, _ in result.questions if message == "Groq models")
+    assert known and all(name.startswith("groq/") for name in known)
+    assert providers.run("models", "add", "groq/third", "third").returncode == 0
+    assert providers.models()["third"]["litellm_params"]["model"] == "groq/third"
+
+
+def test_server_of_your_own_needs_no_key(home, providers, setup):
+    providers.offers["v1"] = [{"id": "my-model"}]  # at <address>/v1/models
+    address = providers.env["OPENAI_API_BASE"].removesuffix("/openai")
+    result = setup("providers", "add", "ollama", answers={"Ollama: address": address, "Ollama models": ["ollama_chat/my-model"]})
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert providers.models()["ollama_chat/my-model"]["litellm_params"] == {
+        "model": "ollama_chat/my-model", "api_base": "os.environ/OLLAMA_CHAT_API_BASE"}
+    assert f"OLLAMA_CHAT_API_BASE={address}" in home.env_file.read_text()
+
+
+def test_unknown_and_unclear_providers(setup):
+    assert "written in config.yaml by hand" in setup("providers", "add", "bedrock").stderr
+    assert "can be: " in setup("providers", "add", "ai").stderr
+
+
+def test_add_a_provider_in_setup(home, providers, setup, groq):
+    keep = ["copilot", "or", "openai", "deepinfra"]
+    result = setup(answers={**groq, "Which providers": [*keep, "more"], "Which others": ["groq"]})
+    assert result.returncode == 0 and "groq/new-model" in providers.models(), result.stderr
+    after = home.config.read_text()
+    result = setup()  # now it is one of yours
+    asked = {message: ticked for _, message, _, ticked in result.questions}
+    assert "groq" in asked["Which providers do you want to use?"] and asked["Groq models"] == ["groq/new-model"]
+    assert "Nothing to change" in result.stdout and home.config.read_text() == after
+    providers.offers["groq"] = 401  # no answer: yours stay
+    assert "Nothing to change" in setup().stdout
+    setup(answers={"Which providers": keep})
+    assert "groq/new-model" not in providers.models()
+
+
+def test_setup_keeps_models_with_a_key_written_by_hand(home, setup):
+    home.config.write_text(home.config.read_text().replace(
+        "model_list:", "model_list:\n  - {model_name: mine, litellm_params: {model: groq/mine, api_key: os.environ/MY_KEY}}"))
+    assert "Nothing to change" in setup().stdout

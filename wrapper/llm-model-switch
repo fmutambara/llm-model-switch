@@ -21,6 +21,8 @@ Models and settings:
   llm-model-switch models               list the models in config.yaml, and what each is used for
   llm-model-switch models find [text]   search the models offered to you now
   llm-model-switch models add <model> [name]   add one to config.yaml, under a name you like
+  llm-model-switch providers            list the providers you use
+  llm-model-switch providers add [name]   add one that LiteLLM supports, e.g. groq: asks for its key and which models
 
 Copilot models:
   llm-model-switch copilot login        log in to GitHub Copilot, once, to use copilot/ models
@@ -46,14 +48,16 @@ from itertools import cycle
 from pathlib import Path
 
 sys.dont_write_bytecode = True
-from discover import (COPILOT_LOGIN, PROVIDERS, all_offers, as_text, copilot_offers, in_config, load_yaml, read_config, save, with_model)
-from questions import TIERS, ask_all, models_in, router_of
+from discover import (COPILOT_LOGIN, PROVIDERS, added_providers, all_offers, as_text, copilot_offers, has_key, in_config, load_yaml, prefix_of,
+                      read_config, save, with_models)
+from providers import catalogue, entry_for, name_of
+from questions import TIERS, ask_all, ask_new_models, models_in, router_of
 from switch_settings import (CONFIG, ENV_FILE, EXAMPLE, HOME, LOCAL, ROOT, STATE, Problem, address, compact_at, env_value, model_of,
                              read_state, use_venv, write_state)
 
 PROGRAM = ROOT / "wrapper/llm-model-switch"
 BASHRC = HOME / ".bashrc"
-COMMANDS = ("on", "off", "claude", "copilot", "run", "tunnel", "compact", "reload", "setup", "status", "help", "config", "models")
+COMMANDS = ("on", "off", "claude", "copilot", "run", "tunnel", "compact", "reload", "setup", "status", "help", "config", "models", "providers")
 ALL_COPILOT = "copilot/*"  # the entry in config.yaml that lets every Copilot model through
 TARGETS = {"cli": "Claude CLI", "vscode": "Claude VS Code", "copilot": "Copilot CLI", "copilot-vscode": "Copilot VS Code"}
 
@@ -206,9 +210,22 @@ def list_models():
         print(f"{name:<{width}}  {'; '.join(filter(None, uses))}".rstrip())
 
 
+def list_providers():
+    """The providers with a key or login, and those in config.yaml."""
+    config = read_config()
+    counts = {}
+    for m in config.get("model_list") or []:
+        counts[prefix_of(m)] = counts.get(prefix_of(m), 0) + (m["model_name"] != ALL_COPILOT)
+    for prefix in [*PROVIDERS, *added_providers(config)]:
+        if prefix in counts or has_key(prefix):
+            print(f"{prefix + '/':<16}{name_of(prefix):<24}{counts.get(prefix, 0)} models in config.yaml{'' if has_key(prefix) else ', no key or login'}")
+    print("\nAdd one with: llm-model-switch providers add", file=sys.stderr)
+
+
 def find_models(text):
-    offered = all_offers(PROVIDERS)
-    have = in_config(read_config(), offered) if CONFIG.exists() else set()
+    config = read_config() if CONFIG.exists() else {}
+    offered = all_offers([*PROVIDERS, *added_providers(config)])
+    have = in_config(config, offered)
     found = [m for entries, _ in offered.values() for m in entries if text.lower() in m["model_name"].lower()]
     if not found:
         raise Problem(f"No model offered to you has '{text}' in its name")
@@ -219,9 +236,14 @@ def find_models(text):
 
 def add_model(wanted, name):
     prefix = wanted.partition("/")[0]
-    if prefix not in PROVIDERS:
-        raise Problem(f"Start the model with {', '.join(f'{p}/' for p in PROVIDERS)}. To search: llm-model-switch models find <text>")
-    entry = next((m for entries, _ in all_offers([prefix]).values() for m in entries if m["model_name"] == wanted), None)
+    if prefix not in PROVIDERS and prefix not in catalogue():
+        raise Problem(f"Start the model with its provider, e.g. {', '.join(f'{p}/' for p in PROVIDERS)}. To search: llm-model-switch models find <text>")
+    if not has_key(prefix):
+        raise Problem(f"{name_of(prefix)} is not set up yet. Run: llm-model-switch providers add {prefix}")
+    entries, names = all_offers([prefix]).get(prefix, ([], True))
+    entry = next((m for m in entries if m["model_name"] == wanted), None)
+    if not entry and not names and wanted != f"{prefix}/" and "/" in wanted:  # it gave no list, so any name can be right
+        entry = entry_for(prefix, wanted.partition("/")[2])
     if not entry:
         raise Problem(f"{wanted} is not offered to you. To search: llm-model-switch models find <text>")
     name = name or wanted
@@ -229,7 +251,7 @@ def add_model(wanted, name):
         raise Problem(f"'{name}' cannot be used as a name")
     if name in missing_keys():
         raise Problem(f"config.yaml already has a model named {name}")
-    save_config(*with_model({**entry, "model_name": name}))
+    save_config(*with_models([{**entry, "model_name": name}]))
 
 
 # ---------------------------------------------------------------- claude and copilot commands
@@ -714,6 +736,12 @@ def main(args):
             find_models("".join(rest[1:2])) if first else list_models()
     elif command == "models":
         raise Problem("Use: llm-model-switch models, models find [text], or models add <model> [name]")
+    elif command == "providers" and not first:
+        list_providers()
+    elif command == "providers" and first == "add":
+        save_config(*with_models(ask_new_models("".join(rest[1:2]), copilot_login)))
+    elif command == "providers":
+        raise Problem("Use: llm-model-switch providers, or providers add [name]")
     elif command == "status":
         status()
     elif command in ("help", "-h", "--help"):
