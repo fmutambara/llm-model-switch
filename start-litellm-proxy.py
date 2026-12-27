@@ -28,7 +28,7 @@ try:
 except OSError as e:
     sys.exit(f"Cannot read {ENV_FILE}: {e.strerror}. Copy .env.example to .env and fill it in.")
 if not os.environ.get("OPENROUTER_API_KEY"):
-    print("Note: OPENROUTER_API_KEY empty - only copilot/* models will work")
+    print("Note: OPENROUTER_API_KEY empty - auto and or/* models will not work")
 # Your GitHub Copilot login. Without this, LiteLLM creates a github_copilot folder next to this file.
 os.environ.setdefault("GITHUB_COPILOT_TOKEN_DIR", str(STATE / "github_copilot"))
 

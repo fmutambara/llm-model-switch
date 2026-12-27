@@ -17,7 +17,7 @@ LOCAL = "http://localhost:4000"
 class Home:
     def __init__(self, path):
         self.path = path
-        self.root = path / ".config/litellm"
+        self.root = path / ".config/llm-model-switch"
         self.config = self.root / "litellm-config/config.yaml"
         self.env_file = self.root / ".env"
         self.bashrc = path / ".bashrc"
@@ -27,7 +27,7 @@ class Home:
 
         for folder in ("wrapper", "litellm-config"):
             shutil.copytree(REPO / folder, self.root / folder, ignore=shutil.ignore_patterns("__pycache__"))
-        self.env_file.write_text(f"LITELLM_MASTER_KEY=test-key\nOPENROUTER_API_KEY=other-key\nLITELLM_PUBLIC_URL={PUBLIC}\n")
+        self.env_file.write_text(f"LITELLM_MASTER_KEY=test-key\nOPENROUTER_API_KEY=other-key\nOPENAI_API_KEY=a\nDEEPINFRA_API_KEY=b\nLITELLM_PUBLIC_URL={PUBLIC}\n")
         self.bashrc.write_text("export FROM_BASHRC=1")  # no newline at the end
         self.settings.parent.mkdir(parents=True)
         self.settings.write_text('{\n    "a": 1\n}\n')

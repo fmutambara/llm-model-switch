@@ -3,8 +3,8 @@
 # The switches are checked on every start, so open terminals follow them at once.
 export LLM_MODEL_SWITCH_SHELL=3   # tells llm-model-switch that this terminal has these functions
 function claude {
-    if [ -e ~/.config/litellm/state/cli ]; then ~/.config/litellm/wrapper/llm-model-switch run claude "$@"; else command claude "$@"; fi
+    if [ -e ~/.config/llm-model-switch/state/cli ]; then ~/.config/llm-model-switch/wrapper/llm-model-switch run claude "$@"; else command claude "$@"; fi
 }
 function copilot {
-    if [ -e ~/.config/litellm/state/copilot ]; then ~/.config/litellm/wrapper/llm-model-switch run copilot "$@"; else command copilot "$@"; fi
+    if [ -e ~/.config/llm-model-switch/state/copilot ]; then ~/.config/llm-model-switch/wrapper/llm-model-switch run copilot "$@"; else command copilot "$@"; fi
 }

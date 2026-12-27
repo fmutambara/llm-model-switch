@@ -57,18 +57,28 @@ def load_yaml():
         raise Problem(f"PyYAML not found. Run: cd {ROOT} && uv sync")
 
 
-def model_names():
-    """Every model_name in config.yaml, with auto first."""
+def missing_keys():
+    """Every model_name in config.yaml, with the setting it needs that is empty in .env, or an empty text."""
     yaml = load_yaml()
     try:
-        names = {str(m["model_name"]) for m in yaml.safe_load(CONFIG.read_text())["model_list"]}
-    except (OSError, yaml.YAMLError, KeyError, TypeError) as e:
+        models = [(str(m["model_name"]), str(m["litellm_params"].get("api_key", "")))
+                  for m in yaml.safe_load(CONFIG.read_text())["model_list"]]
+    except (OSError, yaml.YAMLError, KeyError, TypeError, AttributeError) as e:
         raise Problem(f"No models found in {CONFIG}: {e}")
-    return sorted(names, key=lambda n: (n != "auto", n))
+    prefix = "os.environ/"
+    return {name: key.removeprefix(prefix) if key.startswith(prefix) and not env_value(key.removeprefix(prefix)) else ""
+            for name, key in models}
+
+
+def model_names():
+    """The models you have a key for, with auto first."""
+    return sorted((name for name, missing in missing_keys().items() if not missing), key=lambda n: (n != "auto", n))
 
 
 def need_model(name):
     names = model_names()
+    if missing_keys().get(name):
+        raise Problem(f"{name} needs {missing_keys()[name]} in {ENV_FILE}. Add it, then run: llm-model-switch reload")
     if name not in names:
         raise Problem("\n  ".join([f"Unknown model or command '{name}'. See llm-model-switch help. Models:", *names]))
 
@@ -109,7 +119,7 @@ NOT_READY = "NOT in this terminal yet. Run: source ~/.bashrc"
 
 def load_shell():
     """Make .bashrc load shell.sh. Its functions check state/ on every start, so `off` can leave them there."""
-    line = f"[ -f ~/.config/litellm/wrapper/shell.sh ] && . ~/.config/litellm/wrapper/shell.sh  {MARK}"
+    line = f"[ -f ~/.config/llm-model-switch/wrapper/shell.sh ] && . ~/.config/llm-model-switch/wrapper/shell.sh  {MARK}"
     text = dict(encoding="utf-8", errors="surrogateescape", newline="")
     old = ""
     if BASHRC.exists():

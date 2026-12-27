@@ -1,29 +1,31 @@
 # llm-model-switch
 
-Run [Claude Code](https://claude.com/claude-code) and GitHub Copilot CLI on other models (OpenRouter, GitHub Copilot) through a local
-[LiteLLM](https://github.com/BerriAI/litellm) proxy. Plain `claude` keeps using your normal login.
+Run [Claude Code](https://claude.com/claude-code) and GitHub Copilot CLI on other models (OpenRouter, OpenAI, DeepInfra, GitHub Copilot)
+through a local [LiteLLM](https://github.com/BerriAI/litellm) proxy. Plain `claude` keeps using your normal login.
 
 ## Setup
 
 Needs Linux or WSL, Claude Code, [uv](https://docs.astral.sh/uv/) and `curl`.
 
 ```bash
-git clone https://github.com/fmutambara/llm-model-switch.git ~/.config/litellm     # must be this folder
-cd ~/.config/litellm
+git clone https://github.com/fmutambara/llm-model-switch.git ~/.config/llm-model-switch     # must be this folder
+cd ~/.config/llm-model-switch
 uv sync                                         # installs LiteLLM into .venv
 cp .env.example .env && chmod 600 .env
-mkdir -p ~/.local/bin && ln -s ~/.config/litellm/wrapper/llm-model-switch ~/.local/bin/
+mkdir -p ~/.local/bin && ln -s ~/.config/llm-model-switch/wrapper/llm-model-switch ~/.local/bin/
 ```
 
 Fill in `.env`:
 
 - `LITELLM_MASTER_KEY`: a password you make up, starting with `sk-`
-- `OPENROUTER_API_KEY`: your [OpenRouter](https://openrouter.ai/) key
+- `OPENROUTER_API_KEY`: your [OpenRouter](https://openrouter.ai/) key, for `or/` models and `auto`
+- `OPENAI_API_KEY` (optional): your [OpenAI](https://platform.openai.com/api-keys) key, for `openai/` models
+- `DEEPINFRA_API_KEY` (optional): your [DeepInfra](https://deepinfra.com/dash/api_keys) key, for `deepinfra/` models
 
 For `copilot/` models, log in once:
 
 ```bash
-GITHUB_COPILOT_TOKEN_DIR=~/.config/litellm/state/github_copilot ~/.config/litellm/.venv/bin/python -c "from litellm.llms.github_copilot.authenticator import Authenticator; Authenticator().get_access_token()"
+GITHUB_COPILOT_TOKEN_DIR=~/.config/llm-model-switch/state/github_copilot ~/.config/llm-model-switch/.venv/bin/python -c "from litellm.llms.github_copilot.authenticator import Authenticator; Authenticator().get_access_token()"
 ```
 
 ## Run
@@ -31,7 +33,7 @@ GITHUB_COPILOT_TOKEN_DIR=~/.config/litellm/state/github_copilot ~/.config/litell
 Start the proxy and leave it running:
 
 ```bash
-~/.config/litellm/start-litellm-proxy.py
+~/.config/llm-model-switch/start-litellm-proxy.py
 ```
 
 Then, in another terminal:
@@ -43,8 +45,11 @@ Then, in another terminal:
 | `llm-model-switch or/luna` | Use one model |
 | `llm-model-switch or/luna -c` | Continue the last chat. Other Claude Code options work too |
 
+The menu shows the models you have a key for. After adding a key, run `llm-model-switch reload`.
+
 Models ending in `-free` cost nothing. Other `or/` models are billed to your OpenRouter account, and `auto` can
-pick them.
+pick them. `openai/` and `deepinfra/` models are billed to your accounts there, and `auto` does not use them. See the prices
+of [OpenAI](https://developers.openai.com/api/docs/pricing) and [DeepInfra](https://deepinfra.com/pricing).
 
 ## Switch on or off
 
@@ -81,7 +86,7 @@ To start the proxy automatically, create a systemd service once:
 mkdir -p ~/.config/systemd/user
 cat > ~/.config/systemd/user/litellm.service <<'EOF'
 [Service]
-ExecStart=%h/.config/litellm/start-litellm-proxy.py
+ExecStart=%h/.config/llm-model-switch/start-litellm-proxy.py
 Restart=on-failure
 RestartSec=5
 
@@ -110,7 +115,7 @@ It checks the file for mistakes, then restarts the proxy. Replies in progress ar
 `uv.lock` fixes the version of every package. To move to the newest LiteLLM:
 
 ```bash
-cd ~/.config/litellm
+cd ~/.config/llm-model-switch
 uv lock --upgrade-package litellm && uv sync
 llm-model-switch reload
 ```

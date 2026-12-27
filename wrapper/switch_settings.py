@@ -6,7 +6,7 @@ import sys
 from pathlib import Path
 
 HOME = Path.home()
-ROOT = HOME / ".config/litellm"
+ROOT = HOME / ".config/llm-model-switch"
 VENV = ROOT / ".venv"  # made by `uv sync`
 CONFIG = ROOT / "litellm-config/config.yaml"
 ENV_FILE = Path(os.environ.get("LITELLM_ENV_FILE") or ROOT / ".env")

@@ -19,6 +19,23 @@ model_list:
     litellm_params: {model: openrouter/thinkingmachines/inkling-2-small, api_key: os.environ/OPENROUTER_API_KEY}
   - model_name: or/luna           
     litellm_params: {model: openrouter/openai/gpt-6-luna-20260922, api_key: os.environ/OPENROUTER_API_KEY}
+  - model_name: openai/luna
+    litellm_params: {model: openai/gpt-6-luna, api_key: os.environ/OPENAI_API_KEY}
+  - model_name: openai/terra
+    litellm_params: {model: openai/gpt-6.1-terra, api_key: os.environ/OPENAI_API_KEY}
+  - model_name: openai/sol
+    litellm_params: {model: openai/gpt-6.2-sol, api_key: os.environ/OPENAI_API_KEY}
+  - model_name: deepinfra/deepseek-flash
+    litellm_params: {model: deepinfra/deepseek-ai/DeepSeek-V4.1-Flash, api_key: os.environ/DEEPINFRA_API_KEY}
+  - model_name: deepinfra/glm-flash
+    litellm_params: {model: deepinfra/zai-org/GLM-5.3-Flash, api_key: os.environ/DEEPINFRA_API_KEY}
+  # LiteLLM does not know the prices of these two yet. Without a price, the budget does not count them
+  - model_name: deepinfra/qwen4-35b
+    litellm_params: {model: deepinfra/Qwen/Qwen4-35B-A3B, api_key: os.environ/DEEPINFRA_API_KEY,
+                     input_cost_per_token: 0.06e-6, output_cost_per_token: 0.36e-6, cache_read_input_token_cost: 0.003e-6}
+  - model_name: deepinfra/glm
+    litellm_params: {model: deepinfra/zai-org/GLM-5.4, api_key: os.environ/DEEPINFRA_API_KEY,
+                     input_cost_per_token: 1.19e-6, output_cost_per_token: 3.74e-6, cache_read_input_token_cost: 0.221e-6}
   - model_name: copilot/claude-haiku-5.5
     litellm_params: {model: github_copilot/claude-haiku-5.5}
   - model_name: auto

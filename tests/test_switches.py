@@ -98,7 +98,7 @@ def test_missing_on_or_off_shows_help(home):
 
 def test_open_terminal_switches_at_once(home):
     home.command("on")
-    command = "~/.config/litellm/wrapper/llm-model-switch"
+    command = "~/.config/llm-model-switch/wrapper/llm-model-switch"
     show = "claude | grep -c ANTHROPIC_MODEL=or/luna"
     result = home.terminal(f"{command} on or/luna >/dev/null; {show}; {command} off >/dev/null; {show}; {command} on or/luna >/dev/null; {show}")
     assert result.stdout.split() == ["1", "0", "1"]
@@ -107,7 +107,7 @@ def test_open_terminal_switches_at_once(home):
 def test_terminal_that_is_not_ready_is_told_so(home):
     assert "source ~/.bashrc" in home.command("claude", "cli", "on").output
     assert "NOT in this terminal" in home.command("status").output
-    command = "~/.config/litellm/wrapper/llm-model-switch"
+    command = "~/.config/llm-model-switch/wrapper/llm-model-switch"
     assert "NOT in this" not in home.terminal(f"{command} claude cli on; {command} status").output
 
 
