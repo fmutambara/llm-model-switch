@@ -6,12 +6,20 @@ readme = "README.md"
 license = "MIT"
 requires-python = ">=3.10"
 dependencies = [
-    "litellm[proxy]>=1.115.0,<2",
+    "litellm[proxy]>=1.115.1,<2",
+    "prisma>=0.11,<1",  # these two are for the optional database
+    "psycopg[binary]>=3.2,<4",
     "pyyaml>=6,<7",
+    "betterleaks-sdk>=2.0.3,<3",  # these three hide sensitive data, see litellm-config/hide_sensitive_data.py
+    "spacy>=3.8,<4",
+    "en-core-web-sm",
 ]
 
 [dependency-groups]
 dev = ["pytest>=8"]
+
+[tool.uv.sources]
+en-core-web-sm = { url = "https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl" }
 
 [tool.uv]
 package = false  # runs from this folder, not installed as a package

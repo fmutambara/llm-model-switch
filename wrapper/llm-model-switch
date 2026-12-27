@@ -28,7 +28,10 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
 import time
+from contextlib import contextmanager
+from itertools import cycle
 from pathlib import Path
 
 sys.dont_write_bytecode = True
@@ -357,6 +360,7 @@ def status():
     elif address() != LOCAL:
         note = "tunnel on"
     rows += [("Address", f"{address()} ({note})"), ("Compacts at", f"{compact_at()} tokens"),
+             ("Database", f"on, dashboard at {LOCAL}/ui" if env_value("DATABASE_URL") else "off"),
              ("Local proxy", "running" if proxy_running() else "not running")]
     for label, value in rows:
         print(f"{label + ':':<16} {value}")
@@ -393,6 +397,32 @@ def compact(value):
     print(f"New chats are summarized at about {compact_at()} tokens")
 
 
+@contextmanager
+def spinner(text):
+    """Show that something is still going on, and for how long. Only in a terminal, not in a log file."""
+    if not sys.stdout.isatty():
+        yield
+        return
+    began, done = time.monotonic(), threading.Event()
+    frames = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏" if "utf" in (sys.stdout.encoding or "").lower() else "|/-\\"
+
+    def spin():
+        for frame in cycle(frames):
+            minutes, seconds = divmod(int(time.monotonic() - began), 60)
+            print(f"\r{frame} {text} {minutes}:{seconds:02}", end="", flush=True)
+            if done.wait(0.1):
+                return
+
+    thread = threading.Thread(target=spin, daemon=True)
+    thread.start()
+    try:
+        yield
+    finally:
+        done.set()
+        thread.join()
+        print("\r\033[K", end="", flush=True)  # clear the line
+
+
 def reload():
     """Restart the proxy so that it uses config.yaml. A config with mistakes is never loaded."""
     try:
@@ -402,25 +432,23 @@ def reload():
     systemctl = ["systemctl", "--user"]
     if not shutil.which("systemctl") or subprocess.run([*systemctl, "cat", "litellm"], capture_output=True).returncode:
         raise Problem("The proxy is not a systemd service named litellm: stop it and run start-litellm-proxy.py again.")
-    print("Restarting the proxy, this usually takes half a minute...", flush=True)
-    if subprocess.run([*systemctl, "restart", "litellm"]).returncode:
-        raise Problem("systemctl could not restart the proxy")
-    logs = "See: journalctl --user -u litellm -n 50"
-    began = shown = time.monotonic()
-    while True:
-        if proxy_running():
-            print(f"The proxy is ready, after {time.monotonic() - began:.0f} seconds.")
-            return refresh_copilot_vscode()
-        crashes = subprocess.run([*systemctl, "show", "litellm", "-p", "NRestarts", "--value"], capture_output=True, text=True).stdout
-        if crashes.strip() not in ("", "0"):
-            raise Problem(f"The proxy stops right after it starts. {logs}")
-        now = time.monotonic()
-        if now - began > int(os.environ.get("RELOAD_TIMEOUT", 240)):
-            raise Problem(f"The proxy did not start. {logs}")
-        if now - shown > 10:
-            print(f"  still starting, {now - began:.0f} seconds...", flush=True)
-            shown = now
-        time.sleep(1)
+    database = env_value("DATABASE_URL")
+    usual = "one to two minutes, and longer the first time with a new database" if database else "half a minute"
+    print(f"Restarting the proxy, this usually takes {usual}.", flush=True)
+    began = time.monotonic()
+    with spinner("Starting"):
+        if subprocess.run([*systemctl, "restart", "litellm"]).returncode:
+            raise Problem("systemctl could not restart the proxy")
+        logs = "See: journalctl --user -u litellm -n 50"
+        while not proxy_running():
+            crashes = subprocess.run([*systemctl, "show", "litellm", "-p", "NRestarts", "--value"], capture_output=True, text=True).stdout
+            if crashes.strip() not in ("", "0"):
+                raise Problem(f"The proxy stops right after it starts. {logs}")
+            if time.monotonic() - began > int(os.environ.get("RELOAD_TIMEOUT") or (900 if database else 240)):
+                raise Problem(f"The proxy did not start. {logs}")
+            time.sleep(1)
+    print(f"The proxy is ready, after {time.monotonic() - began:.0f} seconds.")
+    refresh_copilot_vscode()
 
 
 def menu():

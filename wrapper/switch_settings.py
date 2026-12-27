@@ -27,11 +27,17 @@ def env_file():
     values = {}
     for line in ENV_FILE.read_text().splitlines():
         key, sep, rest = line.strip().removeprefix("export ").partition("=")
-        if sep and not key.startswith("#"):
+        if not sep or key.startswith("#"):
+            continue
+        value = rest.strip()
+        if value[:1] in ("'", '"'):
             try:
-                values[key] = "".join(shlex.split(rest, comments=True)[:1])
+                value = shlex.split(value, comments=True)[0]
             except ValueError:  # a quote that is not closed
-                values[key] = rest
+                pass
+        else:
+            value = re.sub(r"(^|\s)#.*", "", value).strip()
+        values[key] = value
     return values
 
 

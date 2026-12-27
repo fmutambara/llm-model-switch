@@ -47,5 +47,17 @@ router_settings:
     - or/inkling-small: [or/luna]
     - or/luna: [copilot/claude-haiku-5.5]
 
+# Hides keys, passwords and personal data from the models, also in files and command output.
+guardrails:
+  - guardrail_name: hide-sensitive-data
+    litellm_params:
+      guardrail: hide_sensitive_data.HideSensitiveData
+      mode: pre_call
+      default_on: true
+
+litellm_settings:
+  max_budget: 20
+  budget_duration: 30d
+
 general_settings:
   master_key: os.environ/LITELLM_MASTER_KEY

@@ -44,9 +44,19 @@ def test_address_order(home):
     assert home.vscode(LITELLM_URL="http://shell.test")["ANTHROPIC_BASE_URL"] == "http://shell.test"
 
 
-def test_env_file_can_have_quotes_and_comments(home):
-    home.env_file.write_text("# LITELLM_MASTER_KEY=old\nexport LITELLM_MASTER_KEY=\"k 1\"  # note\n")
-    assert home.vscode()["ANTHROPIC_AUTH_TOKEN"] == "k 1"
+@pytest.mark.parametrize("line, value", [
+    ('"k 1"  # note', "k 1"), ("'k#1'", "k#1"), ("k 1", "k 1"), ("k 1  # note", "k 1"), ("k#1", "k#1"), ("k'1", "k'1"), ("'k1", "'k1"), (" k=1 ", "k=1"),
+    (r"k\1", r"k\1"),
+])
+def test_env_file_can_have_spaces_quotes_and_comments(home, line, value):
+    home.env_file.write_text(f"# LITELLM_MASTER_KEY=old\nexport LITELLM_MASTER_KEY={line}\n")
+    assert home.vscode()["ANTHROPIC_AUTH_TOKEN"] == value
+
+
+@pytest.mark.parametrize("line", ["", "  ", '""', "# note", "  # note"])
+def test_empty_setting_in_env_file(home, line):
+    home.env_file.write_text(f"LITELLM_MASTER_KEY={line}\n")
+    assert uses_login(home.vscode())
 
 
 @pytest.mark.parametrize("code", ["000", "502", "530"])

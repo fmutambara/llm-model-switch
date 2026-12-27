@@ -145,6 +145,14 @@ def test_tunnel(home):
     assert home.claude()["ANTHROPIC_BASE_URL"] == PUBLIC
 
 
+def test_status_shows_the_database(home):
+    assert "Database:        off" in home.command("status").stdout
+    with home.env_file.open("a") as f:
+        f.write("DATABASE_URL=postgresql://user:secret@db.test/x\n")
+    status = home.command("status").stdout
+    assert f"Database:        on, dashboard at {LOCAL}/ui" in status and "secret" not in status
+
+
 def test_tunnel_without_a_hostname(home):
     home.env_file.write_text("LITELLM_MASTER_KEY=k\n")
     result = home.command("tunnel", "on")

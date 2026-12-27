@@ -115,6 +115,34 @@ uv lock --upgrade-package litellm && uv sync
 llm-model-switch reload
 ```
 
+## Hide sensitive information
+
+These are replaced with text like `[NAME_REDACTED]` before a request reaches a model, also in files and command output:
+
+- API keys, tokens, private keys and passwords, found by [Betterleaks](https://github.com/betterleaks/betterleaks)
+- Full names, street addresses and UK postcodes, found by [spaCy](https://spacy.io)
+- Dates of birth, bank and card numbers, and ID numbers such as passport, NHS and US social security numbers
+
+Email addresses, phone numbers and passwords without a digit are **not** hidden.
+
+This happens on your computer, in `litellm-config/hide_sensitive_data.py`. To turn it off, remove `guardrails` from
+`litellm-config/config.yaml`. It does not apply to chats with your normal login.
+
+## Costs, budgets and dashboard (optional)
+
+These need a PostgreSQL database. Put its address in `.env`, then run `llm-model-switch reload`:
+
+```bash
+DATABASE_URL=postgresql://user:password@host:5432/dbname
+```
+
+The dashboard is at <http://localhost:4000/ui>. Log in as `admin`, with your `LITELLM_MASTER_KEY` as the password.
+
+With a database, all chats together can spend 20 US dollars every 30 days. To change that, edit `max_budget` in
+`litellm-config/config.yaml` and reload.
+
+To turn the database off, empty `DATABASE_URL` and reload.
+
 ## Remote access (optional)
 
 To use the proxy from other machines through a Cloudflare Tunnel:
