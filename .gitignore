@@ -7,3 +7,4 @@ litellm/github_copilot
 state/
 __pycache__/
 .venv/
+litellm-config/config.yaml

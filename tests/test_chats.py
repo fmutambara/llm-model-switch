@@ -154,6 +154,6 @@ def test_models_without_a_key_are_left_out(home):
 
 def test_prices_in_config_are_numbers():
     """YAML reads a price such as 1e-6, without a dot, as text. The budget would not count it."""
-    models = [m["litellm_params"] for m in yaml.safe_load((REPO / "litellm-config/config.yaml").read_text())["model_list"]]
+    models = [m["litellm_params"] for m in yaml.safe_load((REPO / "litellm-config/config.example.yaml").read_text())["model_list"]]
     prices = [value for m in models for name, value in m.items() if "cost" in name]
     assert prices and all(isinstance(price, float) and 0 < price < 1e-3 for price in prices)

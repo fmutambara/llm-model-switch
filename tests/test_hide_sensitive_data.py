@@ -30,7 +30,7 @@ KEYS = {
 
 
 def test_on_for_every_chat():
-    guardrail, = yaml.safe_load((REPO / "litellm-config/config.yaml").read_text())["guardrails"]
+    guardrail, = yaml.safe_load((REPO / "litellm-config/config.example.yaml").read_text())["guardrails"]
     assert guardrail["litellm_params"] == {"guardrail": "hide_sensitive_data.HideSensitiveData", "mode": "pre_call", "default_on": True}
 
 

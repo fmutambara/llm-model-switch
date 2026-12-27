@@ -39,6 +39,12 @@ def test_mistakes_are_refused(home, reload, config, message):
     assert message in result.output and "Not restarted" in result.output
 
 
+def test_missing_config_explains_what_to_do(home, reload):
+    home.config.unlink()
+    for result in (reload(), home.command(), home.command("or/luna")):
+        assert result.returncode != 0 and "llm-model-switch setup" in result.stderr and "Traceback" not in result.stderr
+
+
 def test_unknown_model_in_a_tier_is_refused(home, reload):
     text = home.config.read_text()
     assert "SIMPLE:    [" in text

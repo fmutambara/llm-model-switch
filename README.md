@@ -11,26 +11,28 @@ Needs Linux or WSL, Claude Code, [uv](https://docs.astral.sh/uv/) and `curl`.
 git clone https://github.com/fmutambara/llm-model-switch.git ~/.config/llm-model-switch     # must be this folder
 cd ~/.config/llm-model-switch
 uv sync                                         # installs LiteLLM into .venv
-cp .env.example .env && chmod 600 .env
 mkdir -p ~/.local/bin && ln -s ~/.config/llm-model-switch/wrapper/llm-model-switch ~/.local/bin/
 ```
 
-Fill in `.env`:
-
-- `LITELLM_MASTER_KEY`: a password you make up, starting with `sk-`
-- `OPENROUTER_API_KEY`: your [OpenRouter](https://openrouter.ai/) key, for `or/` models and `auto`
-- `OPENAI_API_KEY` (optional): your [OpenAI](https://platform.openai.com/api-keys) key, for `openai/` models
-- `DEEPINFRA_API_KEY` (optional): your [DeepInfra](https://deepinfra.com/dash/api_keys) key, for `deepinfra/` models
-
-For `copilot/` models, log in once. It shows a code to enter on GitHub:
+Then answer the questions:
 
 ```bash
-llm-model-switch copilot login
+llm-model-switch setup
 ```
+
+It asks for your keys and which models you want, what `auto` picks for easy and hard requests, what to try when a model
+fails, a spending limit, and whether to hide personal data. Then it starts the proxy with the
+models you chose. Run it again to change something: what you have is filled in.
+
+The keys go in `.env`: [OpenRouter](https://openrouter.ai/) for `or/` models, [OpenAI](https://platform.openai.com/api-keys)
+for `openai/`, and [DeepInfra](https://deepinfra.com/dash/api_keys) for `deepinfra/`. For `copilot/` models it logs you in
+to GitHub, which you can also do with `llm-model-switch copilot login`. The rest goes in `litellm-config/config.yaml`.
+
+Rather write these files yourself? Edit `.env`, run `llm-model-switch config example`, and edit `config.yaml`.
 
 ## Run
 
-Start the proxy and leave it running:
+`setup` starts the proxy. To start it yourself, run this and leave it open:
 
 ```bash
 ~/.config/llm-model-switch/start-litellm-proxy.py
@@ -101,7 +103,17 @@ Logs: `journalctl --user -u litellm -f`
 
 ## Change models
 
-Edit `litellm-config/config.yaml` (`tiers` controls what `auto` picks), then run:
+Your models are in `litellm-config/config.yaml`. Git ignores it, so it stays yours. Edit it (`tiers` controls what
+`auto` picks), or use these commands:
+
+| Command | What it does |
+|---|---|
+| `llm-model-switch models` | List the models in `config.yaml`, and what each is used for |
+| `llm-model-switch models find glm` | Search the models offered to you now |
+| `llm-model-switch models add or/z-ai/glm-5.4 or/glm` | Add one, under a name you like |
+| `llm-model-switch setup` | Choose your models again, and the other settings |
+
+`auto` does not use added models until you put them in a tier. Then run:
 
 ```bash
 llm-model-switch reload

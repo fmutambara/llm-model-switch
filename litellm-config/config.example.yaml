@@ -37,6 +37,9 @@ model_list:
                      input_cost_per_token: 1.19e-6, output_cost_per_token: 3.74e-6, cache_read_input_token_cost: 0.221e-6}
   - model_name: copilot/claude-haiku-5.5
     litellm_params: {model: github_copilot/claude-haiku-5.5}
+  - model_name: copilot/grok-4.7
+    litellm_params: {model: github_copilot/grok-4.7}
+    model_info: {mode: responses}
   - model_name: copilot/*
     litellm_params: {model: github_copilot/*}
   - model_name: auto

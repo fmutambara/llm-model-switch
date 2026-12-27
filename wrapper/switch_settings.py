@@ -7,12 +7,20 @@ from pathlib import Path
 
 HOME = Path.home()
 ROOT = HOME / ".config/llm-model-switch"
+EXAMPLE = ROOT / "litellm-config/config.example.yaml"
+NO_CONFIG = """No config.yaml yet. Make one with:
+  llm-model-switch setup              questions about your keys, models and settings
+  llm-model-switch config example     a copy of config.example.yaml"""
 VENV = ROOT / ".venv"  # made by `uv sync`
 CONFIG = ROOT / "litellm-config/config.yaml"
 ENV_FILE = Path(os.environ.get("LITELLM_ENV_FILE") or ROOT / ".env")
 # Switches, also read by shell.sh. Files named after a target (see llm-model-switch) hold the model chosen with `on`.
 STATE = ROOT / "state"
 LOCAL = "http://localhost:4000"
+
+
+class Problem(Exception):
+    """Something the user has to know about. Printed without a traceback."""
 
 
 def use_venv(**env):

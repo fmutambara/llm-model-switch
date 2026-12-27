@@ -14,7 +14,7 @@ from pathlib import Path
 
 sys.dont_write_bytecode = True
 sys.path[0] = str(Path(__file__).resolve().parent / "wrapper")
-from switch_settings import CONFIG, ENV_FILE, ROOT, STATE, VENV, env_file, use_venv
+from switch_settings import CONFIG, ENV_FILE, NO_CONFIG, ROOT, STATE, VENV, env_file, use_venv
 del sys.path[0]  # LiteLLM must not find files in this folder
 
 use_venv(PYTHONUNBUFFERED="1")
@@ -22,6 +22,8 @@ litellm = VENV / "bin/litellm"
 if not litellm.exists():
     sys.exit(f"LiteLLM not found. Run: cd {ROOT} && uv sync")
 
+if not CONFIG.exists():
+    sys.exit(NO_CONFIG)
 os.environ["PYTHON_DOTENV_DISABLED"] = "1"  # LiteLLM would read .env again, and stop at an empty DATABASE_URL
 try:
     os.environ.update(env_file())

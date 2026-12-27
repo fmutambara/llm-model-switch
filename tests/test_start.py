@@ -36,6 +36,12 @@ def test_missing_env_file(home, start):
     assert result.returncode != 0 and "Copy .env.example to .env" in result.stderr
 
 
+def test_missing_config(home, start):
+    home.config.unlink()
+    result = start()
+    assert result.returncode != 0 and "llm-model-switch setup" in result.stderr
+
+
 def test_litellm_is_not_installed(home, start):
     (home.root / ".venv/bin/litellm").unlink()
     result = start()

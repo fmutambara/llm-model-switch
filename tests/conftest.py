@@ -12,6 +12,8 @@ import pytest
 REPO = Path(__file__).resolve().parent.parent
 PUBLIC = "https://public.test"
 LOCAL = "http://localhost:4000"
+NOBODY = "nobody://"  # fails at once, so that no test asks a real provider. On WSL, a free port does not answer
+PROVIDERS = ("OPENROUTER_API_BASE", "OPENAI_API_BASE", "DEEPINFRA_API_BASE", "GITHUB_COPILOT_API_BASE")
 
 
 class Home:
@@ -26,7 +28,8 @@ class Home:
         self.programs = path / "programs"
 
         for folder in ("wrapper", "litellm-config"):
-            shutil.copytree(REPO / folder, self.root / folder, ignore=shutil.ignore_patterns("__pycache__"))
+            shutil.copytree(REPO / folder, self.root / folder, ignore=shutil.ignore_patterns("__pycache__", "config.yaml*"))
+        shutil.copy(self.config.with_name("config.example.yaml"), self.config)  # not your own
         self.env_file.write_text(
             "LITELLM_MASTER_KEY=test-key\n"
             "OPENROUTER_API_KEY=other-key\n"
@@ -50,7 +53,8 @@ class Home:
 
     def run(self, *command, **env):
         """Run a command. Its result has stdout, stderr, returncode, and output (stdout and stderr together)."""
-        env = {"HOME": str(self.path), "VSCODE_USER_DIR": str(self.menu.parent), "PATH": f"{self.programs}:/usr/bin:/bin", **env}
+        env = {"HOME": str(self.path), "VSCODE_USER_DIR": str(self.menu.parent), "PATH": f"{self.programs}:/usr/bin:/bin",
+               **dict.fromkeys(PROVIDERS, NOBODY), **env}
         result = subprocess.run(command, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30)
         result.output = result.stdout + result.stderr
         return result

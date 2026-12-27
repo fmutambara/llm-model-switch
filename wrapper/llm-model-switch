@@ -14,6 +14,14 @@ Switch new chats to LiteLLM, or back to your normal login (default model: auto):
   llm-model-switch copilot cli on [model] | off      only the `copilot` command
   llm-model-switch copilot vscode on [model] | off   only VS Code: LiteLLM models in Copilot's model menu
 
+Models and settings:
+  llm-model-switch setup                make or change config.yaml by answering questions: providers and keys, models,
+                                        what auto picks, spending limit, hiding personal data. Then it starts the proxy
+  llm-model-switch config example       replace config.yaml with config.example.yaml
+  llm-model-switch models               list the models in config.yaml, and what each is used for
+  llm-model-switch models find [text]   search the models offered to you now
+  llm-model-switch models add <model> [name]   add one to config.yaml, under a name you like
+
 Copilot models:
   llm-model-switch copilot login        log in to GitHub Copilot, once, to use copilot/ models
 
@@ -33,42 +41,31 @@ import subprocess
 import sys
 import threading
 import time
-import urllib.request
 from contextlib import contextmanager
 from itertools import cycle
 from pathlib import Path
 
 sys.dont_write_bytecode = True
-from switch_settings import (CONFIG, ENV_FILE, HOME, LOCAL, ROOT, STATE, address, compact_at, env_value, model_of,
+from discover import (COPILOT_LOGIN, PROVIDERS, all_offers, as_text, copilot_offers, in_config, load_yaml, read_config, save, with_model)
+from questions import TIERS, ask_all, models_in, router_of
+from switch_settings import (CONFIG, ENV_FILE, EXAMPLE, HOME, LOCAL, ROOT, STATE, Problem, address, compact_at, env_value, model_of,
                              read_state, use_venv, write_state)
 
 PROGRAM = ROOT / "wrapper/llm-model-switch"
 BASHRC = HOME / ".bashrc"
+COMMANDS = ("on", "off", "claude", "copilot", "run", "tunnel", "compact", "reload", "setup", "status", "help", "config", "models")
 ALL_COPILOT = "copilot/*"  # the entry in config.yaml that lets every Copilot model through
-COPILOT_LOGIN = STATE / "github_copilot/access-token"  # written by LiteLLM, and also read by the proxy
 TARGETS = {"cli": "Claude CLI", "vscode": "Claude VS Code", "copilot": "Copilot CLI", "copilot-vscode": "Copilot VS Code"}
 
 
-class Problem(Exception):
-    """Something the user has to know about. Printed without a traceback."""
-
-
 # ---------------------------------------------------------------- models
-
-def load_yaml():
-    try:
-        import yaml
-        return yaml
-    except ImportError:
-        raise Problem(f"PyYAML not found. Run: cd {ROOT} && uv sync")
-
 
 def missing_keys():
     """For every model in config.yaml: the setting it needs that is empty in .env, or an empty text."""
     yaml = load_yaml()
     missing = {}
     try:
-        for m in yaml.safe_load(CONFIG.read_text())["model_list"]:
+        for m in read_config()["model_list"]:
             key = str(m["litellm_params"].get("api_key", ""))
             setting = key.removeprefix("os.environ/")
             missing[str(m["model_name"])] = setting if setting != key and not env_value(setting) else ""
@@ -87,24 +84,8 @@ def model_names():
 
 
 def copilot_models():
-    """The chat models that GitHub Copilot offers you now, as copilot/<name>."""
-    try:
-        token = COPILOT_LOGIN.read_text().strip()
-    except OSError:
-        token = ""
-    if not token:
-        raise Problem("Copilot models are not listed: log in first with: llm-model-switch copilot login")
-    base = os.environ.get("GITHUB_COPILOT_API_BASE") or "https://api.githubcopilot.com"
-    request = urllib.request.Request(f"{base}/models", headers={
-        "Authorization": f"Bearer {token}", "Copilot-Integration-Id": "vscode-chat", "Editor-Version": "vscode/1.95.0"})
-    try:
-        with urllib.request.urlopen(request, timeout=10) as answer:
-            models = json.load(answer)["data"]
-        return sorted(f"copilot/{m['id']}" for m in models
-                      if m.get("model_picker_enabled") and m["capabilities"]["type"] == "chat"
-                      and (m.get("policy") or {}).get("state", "enabled") == "enabled")
-    except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
-        raise Problem(f"Copilot models are not listed: {e}") from e
+    """The names of the models that GitHub Copilot offers you now."""
+    return [m["model_name"] for m in copilot_offers()]
 
 
 def copilot_login():
@@ -146,6 +127,8 @@ def all_models():
 
 def need_model(name):
     missing = missing_keys()
+    if name == "auto" and name not in missing:
+        raise Problem(f"There is no auto in {CONFIG}. Choose a model, or see auto in config.example.yaml")
     if name not in missing or name == ALL_COPILOT:
         if ALL_COPILOT in missing and name.startswith("copilot/") and name in copilot_models():
             return
@@ -154,11 +137,11 @@ def need_model(name):
         raise Problem(f"{name} needs {missing[name]} in {ENV_FILE}. Add it, then run: llm-model-switch reload")
 
 
-def check_config():
+def check_config(config=None):
     """Find mistakes in config.yaml before the proxy loads it. Returns the number of models."""
     yaml = load_yaml()
     try:
-        config = yaml.safe_load(CONFIG.read_text())
+        config = config or read_config()
         models = config["model_list"]
         names = {m["model_name"] for m in models if m["litellm_params"]["model"]}
         used = []
@@ -179,6 +162,74 @@ def check_config():
     if unknown:
         raise Problem("config.yaml uses models that are not in model_list:\n" + "\n".join(unknown))
     return len(names)
+
+
+def save_config(config, text, hint=True):
+    count = check_config(config)
+    save(text)
+    print(f"config.yaml has {count} models now.")
+    if hint:
+        print("To use it, start the proxy, or run: llm-model-switch reload")
+
+
+def setup():
+    config = ask_all(copilot_login)
+    if not config:
+        print("Not saved")
+        return
+    if CONFIG.exists() and config == read_config():
+        print("Nothing to change in config.yaml")
+    else:
+        save_config(config, as_text(config), hint=False)
+    if has_service():
+        reload()
+    elif proxy_running():
+        print("The proxy still runs with the old config: stop it and run start-litellm-proxy.py again")
+    else:
+        print("Starting the proxy here. Leave this terminal open, and use another one for your chats", flush=True)
+        program = str(ROOT / "start-litellm-proxy.py")
+        os.execv(program, [program])
+
+
+def list_models():
+    """The models in config.yaml, and what each is used for."""
+    config, missing = read_config(), missing_keys()
+    router = router_of(config)
+    backups = {name: names for rule in (config.get("router_settings") or {}).get("fallbacks") or [] for name, names in rule.items()}
+    names = auto_first(name for name in missing if name != ALL_COPILOT)
+    width = max(map(len, names), default=0)
+    for name in names:
+        levels = ", ".join(tier for tier in TIERS if name in models_in(router.get("tiers"), tier))
+        uses = [f"auto: {levels}" if levels else "", "auto's default" if name == router.get("default_model") else "",
+                f"if it fails: {', '.join(backups[name])}" if name in backups else "",
+                f"needs {missing[name]} in {ENV_FILE}" if missing[name] else ""]
+        print(f"{name:<{width}}  {'; '.join(filter(None, uses))}".rstrip())
+
+
+def find_models(text):
+    offered = all_offers(PROVIDERS)
+    have = in_config(read_config(), offered) if CONFIG.exists() else set()
+    found = [m for entries, _ in offered.values() for m in entries if text.lower() in m["model_name"].lower()]
+    if not found:
+        raise Problem(f"No model offered to you has '{text}' in its name")
+    for m in found:
+        print(m["model_name"] + ("  (in config.yaml)" if m["litellm_params"]["model"] in have else ""))
+    print("\nAdd one with: llm-model-switch models add <model> [name]", file=sys.stderr)
+
+
+def add_model(wanted, name):
+    prefix = wanted.partition("/")[0]
+    if prefix not in PROVIDERS:
+        raise Problem(f"Start the model with {', '.join(f'{p}/' for p in PROVIDERS)}. To search: llm-model-switch models find <text>")
+    entry = next((m for entries, _ in all_offers([prefix]).values() for m in entries if m["model_name"] == wanted), None)
+    if not entry:
+        raise Problem(f"{wanted} is not offered to you. To search: llm-model-switch models find <text>")
+    name = name or wanted
+    if not re.fullmatch(r"[\w.:~/-]+", name) or name in COMMANDS:
+        raise Problem(f"'{name}' cannot be used as a name")
+    if name in missing_keys():
+        raise Problem(f"config.yaml already has a model named {name}")
+    save_config(*with_model({**entry, "model_name": name}))
 
 
 # ---------------------------------------------------------------- claude and copilot commands
@@ -415,8 +466,8 @@ def switch_all(targets, args):
     action, model = (*args, "", "")[:2]
     if action not in ("on", "off"):
         raise Problem(__doc__.strip())
-    if action == "on" and model:
-        need_model(model)
+    if action == "on" and (model or [*targets] != ["copilot-vscode"]):  # that one shows all models
+        need_model(model or env_value("LITELLM_MODEL") or "auto")
     return all([switch(t, action, model) for t in targets])
 
 
@@ -504,6 +555,10 @@ def spinner(text):
         print("\r\033[K", end="", flush=True)  # clear the line
 
 
+def has_service():
+    return bool(shutil.which("systemctl")) and not subprocess.run(["systemctl", "--user", "cat", "litellm"], capture_output=True).returncode
+
+
 def reload():
     """Restart the proxy so that it uses config.yaml. A config with mistakes is never loaded."""
     try:
@@ -511,7 +566,7 @@ def reload():
     except Problem as e:
         raise Problem(f"{e}\nNot restarted: the proxy keeps running with its old config.")
     systemctl = ["systemctl", "--user"]
-    if not shutil.which("systemctl") or subprocess.run([*systemctl, "cat", "litellm"], capture_output=True).returncode:
+    if not has_service():
         raise Problem("The proxy is not a systemd service named litellm: stop it and run start-litellm-proxy.py again.")
     database = env_value("DATABASE_URL")
     usual = "one to two minutes, and longer the first time with a new database" if database else "half a minute"
@@ -646,6 +701,19 @@ def main(args):
         compact(first)
     elif command == "reload":
         reload()
+    elif command == "setup":
+        setup()
+    elif command == "config" and first == "example":
+        save_config(read_config(EXAMPLE), EXAMPLE.read_text())
+    elif command == "config":
+        raise Problem("Use: llm-model-switch config example, or llm-model-switch setup")
+    elif command == "models" and first in ("", "find") or command == "models" and first == "add" and len(rest) > 1:
+        if first == "add":
+            add_model(rest[1], "".join(rest[2:3]))
+        else:
+            find_models("".join(rest[1:2])) if first else list_models()
+    elif command == "models":
+        raise Problem("Use: llm-model-switch models, models find [text], or models add <model> [name]")
     elif command == "status":
         status()
     elif command in ("help", "-h", "--help"):

@@ -99,5 +99,5 @@ def test_login_is_kept_when_copilot_does_not_answer(home):
     login = home.root / "state/github_copilot/access-token"
     login.parent.mkdir(parents=True)
     login.write_text("my-token")
-    result = home.command("copilot", "login", GITHUB_COPILOT_API_BASE="http://127.0.0.1:1")
+    result = home.command("copilot", "login")
     assert result.returncode != 0 and login.read_text() == "my-token"
