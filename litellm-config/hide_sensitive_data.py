@@ -151,6 +151,12 @@ def people(text):
         yield from people_in(text[start:min(end if end >= 0 else len(text), match.end() + CONTEXT)])
 
 
+# Email addresses
+
+# Not git@github.com:me/repo.git, and not npm packages such as passport@0.7.0: the last part must be letters
+EMAIL = re.compile(r"\b(?!git@)[\w.+-]+@(?:[\w-]+\.)+[A-Za-z]{2,}\b")
+
+
 # All together
 
 ESCAPED = re.compile(r"""\\([\\"'nrt])""")
@@ -191,6 +197,9 @@ def hide(texts):
     result = []
     for text, readable_text in zip(texts, plain):
         found = list(secrets(readable_text))
+        # A password in postgresql://me:password@host looks like the start of an address, but is already found
+        found += [(*match.span(), "EMAIL") for match in EMAIL.finditer(readable_text)
+                  if not any(start < match.end() and match.start() < end for start, end, _ in found)]
         position = 0
         for line in readable_text.split("\n"):
             if re.search(r"\d", line):

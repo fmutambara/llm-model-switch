@@ -12,7 +12,7 @@ from conftest import REPO
 sys.path.insert(0, str(REPO / "litellm-config"))
 from hide_sensitive_data import HideSensitiveData, hide  # noqa: E402
 
-NAME, SECRET, ADDRESS, BIRTH, ID, BANK = (f"[{kind}_REDACTED]" for kind in ("NAME", "SECRET", "ADDRESS", "DATE_OF_BIRTH", "ID_NUMBER", "BANK"))
+NAME, SECRET, ADDRESS, BIRTH, ID, BANK, EMAIL = (f"[{kind}_REDACTED]" for kind in ("NAME", "SECRET", "ADDRESS", "DATE_OF_BIRTH", "ID_NUMBER", "BANK", "EMAIL"))
 LETTERS, DIGITS, HEX = string.ascii_letters + string.digits, string.digits, "0123456789abcdef"
 
 
@@ -67,6 +67,7 @@ def test_code_that_looks_like_a_key_is_kept(text):
     ('"passport_number": "AB1234567"', f'"passport_number": "{ID}"'), ("NHS number 943 476 5919", f"NHS number {ID}"), ("tax-id 12-3456789", f"tax-id {ID}"),
     ("card 4111 1111 1111 1111.", f"card {BANK}."), ("4111111111111111", BANK), ("x;4111-1111-1111-1111;y", f"x;{BANK};y"), ("3782 822463 10005", BANK),
     ("GB82 WEST 1234 5698 7654 32", BANK), ("DE89370400440532013000", BANK),
+    ("Email jane.smith+work@example.co.uk.", f"Email {EMAIL}."), ("<jane@example.com>", f"<{EMAIL}>"), ("mailto:jane@example.com", f"mailto:{EMAIL}"),
 ])
 def test_personal_data_is_hidden(text, hidden):
     assert hide([text]) == [hidden]
@@ -78,6 +79,7 @@ def test_personal_data_is_hidden(text, hidden):
     "date: 2026-12-26", "created_at = '1990-02-01'", "dob = None", "birth_date: datetime.date", "passport_number: str", "import passport from 'passport'",
     "nhs_number = models.CharField(max_length=10)", "tax_id INTEGER NOT NULL", "0xAB123456", "SHA256 A1B2 C3D4", "10 Open Files", "3 Main Tasks", "E1 2AB3",
     "1234567890123456", "4111111111111112", "GB82 WEST 1234 5698 7654 33", "user_id=4111", "UTF8 1234", "2026-12-26T10:00:00", "npm passport@0.7.0",
+    "@app.route('/users')", "git@github.com:me/repo.git", "npm install @types/node@22.1.0",
     "passport 0.7.0", "1-123-45-6789", "4111111111111111.5", "1766789012345",
 ])
 def test_code_that_looks_like_personal_data_is_kept(text):

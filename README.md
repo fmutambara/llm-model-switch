@@ -158,9 +158,10 @@ These are replaced with text like `[NAME_REDACTED]` before a request reaches a m
 
 - API keys, tokens, private keys and passwords, found by [Betterleaks](https://github.com/betterleaks/betterleaks)
 - Full names, street addresses and UK postcodes, found by [spaCy](https://spacy.io)
+- Email addresses
 - Dates of birth, bank and card numbers, and ID numbers such as passport, NHS and US social security numbers
 
-Email addresses, phone numbers and passwords without a digit are **not** hidden.
+Phone numbers and passwords without a digit are **not** hidden.
 
 This happens on your computer, in `litellm-config/hide_sensitive_data.py`. To turn it off, remove `guardrails` from
 `litellm-config/config.yaml`. It does not apply to chats with your normal login.
